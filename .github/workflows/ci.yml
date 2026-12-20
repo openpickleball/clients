@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: Apache-2.0
+# The checks in CONTRIBUTING.md, on every pull request and push to main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# uv would fetch the newest build tools for a package with no wheel, so it may
+# build none. The release builds with the tools uv.lock names.
+env:
+  UV_NO_BUILD: "1"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The backend release the checks build from, as a release run would.
+  newest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.newest.outputs.tag }}
+      version: ${{ steps.newest.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the newest backend release
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(python3 -m tools.releases newest)"
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # actionlint comes with no wheel. Its build tools are in uv.lock too.
+      UV_NO_BUILD: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: uv lock --check
+      - run: uv sync --locked --group workflows
+      - run: uv run --locked ruff check .
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked --group workflows actionlint
+      - run: npm ci --ignore-scripts
+        working-directory: typescript
+      - run: npm run lint
+        working-directory: typescript
+
+  types:
+    needs: newest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/document
+        with:
+          tag: ${{ needs.newest.outputs.tag }}
+          token: ${{ github.token }}
+      - run: uv sync --locked
+      - run: npm ci --ignore-scripts
+        working-directory: typescript
+      - run: uv run --locked python -m tools.build openapi.json --in-place
+      - run: uv run --locked mypy
+      - run: npm run typecheck
+        working-directory: typescript
+
+  test:
+    needs: newest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest version each package supports.
+        include:
+          - python: "3.11"
+            node: 22
+          - python: "3.14"
+            node: 24
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: ./.github/actions/document
+        with:
+          tag: ${{ needs.newest.outputs.tag }}
+          token: ${{ github.token }}
+      - run: uv sync --locked
+      - run: npm ci --ignore-scripts
+        working-directory: typescript
+      - run: uv run --locked python -m tools.build openapi.json --in-place
+      - run: uv run --locked pytest
+      - run: npm test
+        working-directory: typescript
+
+  packages:
+    needs: newest
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ needs.newest.outputs.tag }}
+      version: ${{ needs.newest.outputs.version }}
+      artifact-name: client-packages-ci
+
+  # Generated code is not committed, so this shows a reviewer what a change
+  # to a generator, a template, or the preparation step does to it.
+  generated-diff:
+    if: github.event_name == 'pull_request'
+    needs: newest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: head
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./head/.github/actions/document
+        with:
+          tag: ${{ needs.newest.outputs.tag }}
+          token: ${{ github.token }}
+      # Each side names its own uv. The first pull request has no other side.
+      - uses: ./base/.github/actions/uv
+        if: hashFiles('base/tools/build.py') != ''
+      - name: Generate with the base
+        if: hashFiles('base/tools/build.py') != ''
+        working-directory: base
+        run: |
+          uv sync --locked
+          uv run --locked python -m tools.build ../openapi.json --generated-only --output ../generated/base
+      - uses: ./head/.github/actions/uv
+      - name: Generate with the change
+        working-directory: head
+        run: |
+          uv sync --locked
+          uv run --locked python -m tools.build ../openapi.json --generated-only --output ../generated/head
+      - name: Compare
+        run: |
+          set -euo pipefail
+          mkdir -p generated/base
+          cd generated
+          diff -ruN base head > ../generated.diff || [ $? -eq 1 ]
+      - name: Show the difference
+        run: |
+          {
+            echo "## Difference in the generated code"
+            if [ -s generated.diff ]; then
+              echo "The first lines are below. The whole difference is in the generated-diff artifact."
+              echo '````diff'
+              head --lines 2000 generated.diff | head --bytes 500000
+              echo
+              echo '````'
+            else
+              echo "None."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated-diff
+          path: generated.diff

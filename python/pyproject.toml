@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openpickleball-client"
+# The build writes the version of the backend release here. Never edit it.
+version = "0.0.0"
+description = "Python client for the OPEN partner API: typed calls, tokens, waiting after a 429, and errors by code."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0 AND MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
+authors = [{ name = "OPEN, the Open Pickleball Evaluation Network" }]
+keywords = ["pickleball", "ratings", "open", "api", "client"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = ["attrs>=23.2", "httpx2>=2.18,<3"]
+
+[project.urls]
+Documentation = "https://partner.openpb.org/"
+Source = "https://github.com/openpickleball/clients"
+Issues = "https://github.com/openpickleball/clients/issues"
+
+[tool.hatch.build]
+# The generated files are in .gitignore, and Hatchling would leave them out.
+ignore-vcs = true
+
+[tool.hatch.build.targets.sdist]
+# The oldest one that carries a license expression, so every uploader reads it.
+core-metadata-version = "2.4"
+only-include = ["src", "README.md", "LICENSE", "THIRD_PARTY_NOTICES", "pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+core-metadata-version = "2.4"
+packages = ["src/openpickleball_client"]

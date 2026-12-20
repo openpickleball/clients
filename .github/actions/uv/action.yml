@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+name: uv
+description: Installs the one version of uv that every job uses.
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        # Pinned here and not in pyproject.toml, where Dependabot's own uv
+        # would refuse it and stop the updates of uv.lock.
+        version: "0.10.3"
+        # No cache: another workflow run could have written it.
+        enable-cache: false

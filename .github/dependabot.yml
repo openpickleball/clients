@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Weekly updates. Minor and patch updates come in one pull request. A generator
+# comes in its own, so its difference in the generated code can be read alone.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns: [openapi-python-client]
+  - package-ecosystem: npm
+    directory: /typescript
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns: [openapi-typescript, openapi-fetch]
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/document, /.github/actions/uv]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

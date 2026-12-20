@@ -1,0 +1,54 @@
+{
+  "name": "@openpickleball/client",
+  "version": "0.0.0",
+  "description": "TypeScript client for the OPEN partner API: typed calls, tokens, waiting after a 429, and errors by code.",
+  "keywords": [
+    "pickleball",
+    "ratings",
+    "open",
+    "api",
+    "client"
+  ],
+  "homepage": "https://partner.openpb.org/",
+  "bugs": "https://github.com/openpickleball/clients/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openpickleball/clients.git",
+    "directory": "typescript"
+  },
+  "license": "Apache-2.0",
+  "author": "OPEN, the Open Pickleball Evaluation Network",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc --project tsconfig.build.json",
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "22.20.8",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

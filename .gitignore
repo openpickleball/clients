@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+
+# Built packages and the sandbox's downloaded files
+/dist/
+/typescript/dist/
+/sandbox/.state/
+
+# Generated code. It is never committed: "tools.build --in-place" writes it
+# here for tests and type checks, and the release builds its own.
+/python/src/openpickleball_client/api/
+/python/src/openpickleball_client/models/
+/python/src/openpickleball_client/types.py
+/typescript/src/schema.ts
+
+# Released API documents
+openapi.json
+openapi.sigstore.json
+
+# Editors and local settings
+.idea/
+.vscode/
+.env
+.DS_Store

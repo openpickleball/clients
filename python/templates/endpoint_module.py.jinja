@@ -1,0 +1,161 @@
+{#-
+Changed copy of openapi-python-client 0.30.0's template (MIT License, see
+THIRD_PARTY_NOTICES). Compare it with the original on every upgrade.
+A call returns only its success type: the hand-written client raises for
+everything else. The calls send through that client, not a generated one.
+-#}
+from http import HTTPStatus
+from typing import Any, cast
+
+import httpx2
+
+from ..._client import OpenClient
+from ..._errors import read_answer, read_json, read_list, unexpected_answer
+from ..._paths import path_value
+from ...types import Response, UNSET
+
+{% for relative in endpoint.relative_imports | sort %}
+{{ relative }}
+{% endfor %}
+
+{% from "endpoint_macros.py.jinja" import header_params, cookie_params, query_params,
+    arguments, client, kwargs, parse_response, docstring, body_to_kwarg %}
+
+{% set return_string = endpoint.response_type() %}
+{% set parsed_responses = (endpoint.responses | length > 0) and return_string != PythonCode("Any") %}
+
+def _get_kwargs(
+    {{ arguments(endpoint, include_client=False) | indent(4) }}
+) -> dict[str, Any]:
+    {{ header_params(endpoint) | indent(4) }}
+
+    {{ cookie_params(endpoint) | indent(4) }}
+
+    {{ query_params(endpoint) | indent(4) }}
+
+    _kwargs: dict[str, Any] = {
+        "method": "{{ endpoint.method }}",
+        {% if endpoint.path_parameters %}
+        "url": "{{ endpoint.path | in_double_quote_literal }}".format(
+        {%- for parameter in endpoint.path_parameters -%}
+        {{parameter.python_name}}=path_value({{parameter.python_name}}),
+        {%- endfor -%}
+        ),
+        {% else %}
+        "url": "{{ endpoint.path | in_double_quote_literal }}",
+        {% endif %}
+        {% if endpoint.query_parameters %}
+        "params": params,
+        {% endif %}
+        {% if endpoint.cookie_parameters %}
+        "cookies": cookies,
+        {% endif %}
+    }
+
+{% if endpoint.bodies | length > 1 %}
+{% for body in endpoint.bodies %}
+    if isinstance(body, {{body.prop.get_type_string(no_optional=True) | as_unembedded_code }}):
+        {{ body_to_kwarg(body) | indent(8) }}
+        {#- httpx2 sets multipart/form-data with a random boundary itself, a fixed one could appear in the content #}
+        {%- if body.content_type != "multipart/form-data" and body.body_type != "json" %}
+        headers["Content-Type"] = "{{ body.content_type | in_double_quote_literal }}"
+        {% endif %}
+{% endfor %}
+{% elif endpoint.bodies | length == 1 %}
+{% set body = endpoint.bodies[0] %}
+    {{ body_to_kwarg(body) | indent(4) }}
+    {%- if body.content_type != "multipart/form-data" and body.body_type != "json" %}
+    headers["Content-Type"] = "{{ body.content_type | in_double_quote_literal }}"
+    {% endif %}
+{% endif %}
+
+{% if endpoint.header_parameters or endpoint.bodies | length > 0 %}
+    _kwargs["headers"] = headers
+{% endif %}
+    return _kwargs
+
+{# An answer with no body to read, such as a 204, has no type. #}
+{% set return_type = (return_string | as_unembedded_code) if parsed_responses else "None" %}
+
+
+def _parse_response(response: httpx2.Response) -> {{ return_type }}:
+    return read_answer(response, _read_response)
+
+
+def _read_response(response: httpx2.Response) -> {{ return_type }}:
+    {% for response in endpoint.responses.patterns %}
+    {% set code_range = response.status_code.range %}
+    {% if code_range[0] == code_range[1] %}
+    if response.status_code == {{ code_range[0] }}:
+    {% else %}
+    if {{ code_range[0] }} <= response.status_code <= {{ code_range[1] }}:
+    {% endif %}
+        {{ parse_response(parsed_responses, response) | indent(8) }}
+    {% endfor %}
+    {% if endpoint.responses.default %}
+    {{ parse_response(parsed_responses, endpoint.responses.default) | indent(4) }}
+    {% else %}
+    raise unexpected_answer(response)
+    {% endif %}
+
+
+def _build_response(response: httpx2.Response) -> Response[{{ return_type }}]:
+    {% if not parsed_responses %}
+    _parse_response(response)
+    {% else %}
+    parsed = _parse_response(response)
+    {% endif %}
+    return Response(
+        status_code=HTTPStatus(response.status_code),
+        content=response.content,
+        headers=response.headers,
+        parsed={{ "parsed" if parsed_responses else "None" }},
+    )
+
+
+def sync_detailed(
+    {{ arguments(endpoint) | indent(4) }}
+) -> Response[{{ return_type }}]:
+    {{ docstring(endpoint, return_type, is_detailed=true) | indent(4) }}
+
+    kwargs = _get_kwargs(
+        {{ kwargs(endpoint, include_client=False) }}
+    )
+
+    return _build_response(client._request(**kwargs))
+
+
+def sync(
+    {{ arguments(endpoint) | indent(4) }}
+) -> {{ return_type }}:
+    {{ docstring(endpoint, return_type, is_detailed=false) | indent(4) }}
+
+    kwargs = _get_kwargs(
+        {{ kwargs(endpoint, include_client=False) }}
+    )
+
+    return _parse_response(client._request(**kwargs))
+
+
+async def asyncio_detailed(
+    {{ arguments(endpoint) | indent(4) }}
+) -> Response[{{ return_type }}]:
+    {{ docstring(endpoint, return_type, is_detailed=true) | indent(4) }}
+
+    kwargs = _get_kwargs(
+        {{ kwargs(endpoint, include_client=False) }}
+    )
+
+    return _build_response(await client._request_async(**kwargs))
+
+
+async def asyncio(
+    {{ arguments(endpoint) | indent(4) }}
+) -> {{ return_type }}:
+    {{ docstring(endpoint, return_type, is_detailed=false) | indent(4) }}
+
+    kwargs = _get_kwargs(
+        {{ kwargs(endpoint, include_client=False) }}
+    )
+
+    return _parse_response(await client._request_async(**kwargs))

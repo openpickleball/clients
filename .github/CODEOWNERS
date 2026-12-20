@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# GitHub requests a review from the owners of every path a pull request
+# changes. The last matching rule wins, so the default comes first.
+
+* @openpickleball/maintainers
+
+# What can publish, and what decides the content of a package.
+/.github/ @openpickleball/maintainers
+/tools/ @openpickleball/maintainers
+/python/templates/ @openpickleball/maintainers

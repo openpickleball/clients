@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+# The repository's own tooling. The published package is python/pyproject.toml.
+[project]
+name = "openpickleball-clients-tooling"
+version = "0.0.0"
+description = "Builds and releases the OPEN partner API clients."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    # The generator is pinned exactly: an upgrade changes what we publish.
+    "openapi-python-client==0.30.0",
+    # The release builds with this locked copy, never with one fetched at build time.
+    "hatchling==1.33.0",
+    "mypy",
+    "openpickleball-client",
+    "pytest",
+    "pyyaml",
+    "ruff",
+    "types-pyyaml",
+]
+# Apart from the rest: installing actionlint fetches its binary from GitHub, so
+# only the lint job does it, never a job that builds packages. actionlint
+# checks the workflows' shell code with shellcheck.
+workflows = [
+    "actionlint-py==1.7.12.25",
+    "shellcheck-py",
+    # What actionlint-py's own build needs. It has no wheel, so these are named
+    # here to be locked: see no-build-isolation-package below.
+    "requests",
+    "semver",
+    "setuptools>=61",
+    "wheel",
+]
+
+[tool.uv]
+package = false
+no-build-isolation-package = ["actionlint-py"]
+
+[tool.uv.sources]
+# For its dependencies only. Installing it would build it, with build tools uv
+# fetches for that and no lock file names. Tests and mypy read its source.
+openpickleball-client = { path = "python", package = false }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [
+    "python/src/openpickleball_client/api",
+    "python/src/openpickleball_client/models",
+    "python/src/openpickleball_client/types.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "C4", "SIM", "PTH", "ANN", "RUF", "T20", "LOG", "G", "TRY", "PT", "RET", "BLE"]
+ignore = [
+    "ANN401", # the tools read JSON documents, whose values can be anything
+    "TRY003", # short messages at the raise read better here
+    "S603", # every subprocess gets a fixed argument list, never a shell string
+    "S607", # git, gh, docker, npm, and node come from PATH on purpose
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["openpickleball_client", "calls", "fake_server", "tracebacks", "tools", "sandbox"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106", "S107"] # asserts, and made-up credentials
+"sandbox/test_*.py" = ["S101", "S105", "S106"]
+"tools/**" = ["T20"] # command line tools print
+"sandbox/run.py" = ["T20"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+explicit_package_bases = true
+mypy_path = ["$MYPY_CONFIG_FILE_DIR", "$MYPY_CONFIG_FILE_DIR/python/src", "$MYPY_CONFIG_FILE_DIR/python/tests"]
+files = ["tools", "tests", "sandbox", "python"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "python/src", "python/tests"]
+testpaths = ["tests", "python/tests"]
+addopts = "-ra --import-mode=importlib"
+xfail_strict = true
+filterwarnings = ["error"]

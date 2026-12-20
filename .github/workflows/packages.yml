@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+# Builds both packages from one backend release, and tests what it built on
+# that release's sandbox. It only reads, and it has no secret: publishing is
+# in release.yml.
+name: Packages
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The backend release's tag, such as v0.2.0.
+        type: string
+        required: true
+      version:
+        description: The version of both packages, such as 0.2.0.
+        type: string
+        required: true
+      artifact-name:
+        description: The name of the artifact that holds the packages.
+        type: string
+        required: true
+    outputs:
+      hashes:
+        description: The sha256 of each file, as sha256sum prints it.
+        value: ${{ jobs.build.outputs.hashes }}
+      operations:
+        description: How many operations the packages have, and the new ones.
+        value: ${{ jobs.build.outputs.operations }}
+
+permissions:
+  contents: read
+
+# uv would fetch the newest build tools for a package with no wheel, so it may
+# build none. The release builds with the tools uv.lock names.
+env:
+  UV_NO_BUILD: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.document.outputs.commit }}
+      hashes: ${{ steps.hashes.outputs.hashes }}
+      operations: ${{ steps.operations.outputs.operations }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache here or below: another workflow run could have written it.
+      - uses: ./.github/actions/uv
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/document
+        id: document
+        with:
+          tag: ${{ inputs.tag }}
+          token: ${{ github.token }}
+      - name: Build both packages
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          uv sync --locked
+          uv run --locked python -m tools.build openapi.json --version "$VERSION" --output dist
+      - name: Count the operations
+        id: operations
+        run: |
+          set -euo pipefail
+          operations="$(uv run --locked python -m tools.operations openapi.json)"
+          echo "operations=$operations" | tee -a "$GITHUB_OUTPUT"
+      - name: Hash the packages
+        id: hashes
+        working-directory: dist
+        run: |
+          {
+            echo "hashes<<END"
+            sha256sum npm/* pypi/*
+            echo "END"
+          } | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: dist/
+          if-no-files-found: error
+          # A half-published version is finished from these files, by
+          # rerunning the failed jobs. GitHub allows a rerun for 30 days.
+          retention-days: 45
+
+  sandbox:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: dist
+      - name: Check the hashes
+        working-directory: dist
+        env:
+          HASHES: ${{ needs.build.outputs.hashes }}
+        run: sha256sum --check --strict <<< "$HASHES"
+      - name: Test the packages on the sandbox
+        env:
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          uv sync --locked
+          uv run --locked python -m sandbox.run test --commit "$COMMIT" --dist dist

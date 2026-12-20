@@ -18,6 +18,7 @@ import httpx2
 import pytest
 
 import openpickleball_client
+from calls import CODE, Read, open_client, player_client
 from fake_server import RATINGS, SECRET, Answer, FakeOpen, refusal
 from openpickleball_client import OpenClient, OpenError, OpenRateLimitError
 from openpickleball_client._tokens import Token, TokenStore
@@ -32,45 +33,6 @@ from openpickleball_client.models import (
     WebhookEndpointSecretOut,
     WebhookEndpointUpdateIn,
 )
-
-CODE = "P-7K3M-QX9H"
-
-
-def open_client(fake: FakeOpen, **options: Any) -> OpenClient:
-    settings: dict[str, Any] = {
-        "client_id": "made-up-id",
-        "client_secret": SECRET,
-        "scopes": ["ratings:read"],
-        "base_url": fake.base_url,
-    }
-    return OpenClient(**settings | options)
-
-
-def player_client(fake: FakeOpen, token: str = "player-token", **options: Any) -> OpenClient:
-    return OpenClient(access_token=token, base_url=fake.base_url, **options)
-
-
-def read_sync(client: OpenClient) -> PlayerRatingsOut:
-    with client:
-        return get_partner_player_ratings.sync(CODE, client=client)
-
-
-def read_async(client: OpenClient) -> PlayerRatingsOut:
-    async def read() -> PlayerRatingsOut:
-        async with client:
-            return await get_partner_player_ratings.asyncio(CODE, client=client)
-
-    return asyncio.run(read())
-
-
-Read = Callable[[OpenClient], PlayerRatingsOut]
-
-
-@pytest.fixture(params=[read_sync, read_async], ids=["sync", "async"])
-def read(request: pytest.FixtureRequest) -> Read:
-    chosen: Read = request.param
-    return chosen
-
 
 # Options
 

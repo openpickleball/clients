@@ -5,6 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from calls import Read, read_async, read_sync
 from fake_server import FakeOpen
 
 
@@ -26,3 +27,9 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     monkeypatch.setattr("openpickleball_client._client._sleep", recorded.append)
     monkeypatch.setattr("openpickleball_client._client._sleep_async", record)
     return recorded
+
+
+@pytest.fixture(params=[read_sync, read_async], ids=["sync", "async"])
+def read(request: pytest.FixtureRequest) -> Read:
+    chosen: Read = request.param
+    return chosen

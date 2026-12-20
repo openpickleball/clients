@@ -113,10 +113,10 @@ def build_typescript(project: Path, version: str, output: Path) -> None:
     run(["npm", "pack", "--silent", "--ignore-scripts", "--pack-destination", str(output)], project)
 
 
-def write_prepared(document: Path, target: Path) -> None:
+def write_prepared(document: Path, target: Path, *, allow_lost: bool = False) -> None:
     prepared = prepare(json.loads(document.read_text(encoding="utf-8")))
     lost = operations.compare(operation_ids(prepared)).lost
-    if lost:
+    if lost and not allow_lost:
         raise BuildError(f"The document lacks operations the clients had: {', '.join(lost)}")
     target.write_text(json.dumps(prepared, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -163,7 +163,8 @@ def generate_only(document: Path, output: Path) -> None:
     with tempfile.TemporaryDirectory() as name:
         scratch = Path(name)
         prepared = scratch / "prepared.json"
-        write_prepared(document, prepared)
+        # The base of a pull request that drops an operation has the old list.
+        write_prepared(document, prepared, allow_lost=True)
         python, typescript = stage(scratch)
         generate_python(prepared, python)
         generate_typescript(prepared, typescript)

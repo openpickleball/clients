@@ -19,7 +19,7 @@ Generated code is never committed. `.gitignore` names the places it goes.
 
 ## Set up
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Node 24, Docker, and [gh](https://cli.github.com/) 2.68 or newer. `required-version` in `pyproject.toml` names uv's exact version, for you and for the workflows: `uv self update <version>` installs it.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Node 24, Docker, and [gh](https://cli.github.com/) 2.68 or newer. The workflows use the uv version that `.github/actions/uv` names, and only that file. Change it by hand, since Dependabot does not. If your uv writes another `uv.lock` than CI accepts, install that version with `uv self update <version>`.
 
 Download the newest backend release's document and check who signed it:
 
@@ -93,7 +93,7 @@ A change the partners would see needs the same care as a change to the API: the 
 
 ## When the backend removes an operation
 
-A new operation needs no change here. A removed or renamed one stops the build, since a fault in `tools/prepare.py` would look the same. Check the backend's changelog, then change `tools/operations.txt` in a pull request.
+A new operation needs no change here. A removed or renamed one stops the build, since a fault in `tools/prepare.py` would look the same. Check the backend's changelog, then change `tools/operations.txt` in a pull request. The `generated-diff` job does not read the list, so it still shows what goes away.
 
 ## Releases
 
@@ -112,7 +112,7 @@ To release without waiting a day, start the workflow by hand from `main`. Check 
 ### When a release goes wrong
 
 - **You reject a run, or it is cancelled.** Nothing is published. The next daily run asks again, or start a new one by hand. Never rerun this one: its files may be old by then, and "Re-run failed jobs" skips `gate`. To stop it for good, fix the problem in a new backend release.
-- **Only one registry has the version.** Rerun the failed jobs of that same run ("Re-run failed jobs"). It uses the same files, and skips what is already out. Never choose "Re-run all jobs" here: it would build other files. Do it within 14 days: after that, PyPI takes no more files for a version. A new run never finishes another run's version. `check` fails and says so.
+- **Only one registry has the version.** Rerun the failed jobs of that same run ("Re-run failed jobs"). It uses the same files, and skips what is already out. Never choose "Re-run all jobs" here: it would build other files. Do it within 14 days: after that, PyPI takes no more files for a version. A new run never finishes another run's version. `check` fails and says so. Finish it before a newer version goes out: after that, `publish` refuses the older one.
 - **Both registries have it, but `release` failed.** Rerun the failed jobs. If the tag already points at another commit, `release` stops: find out who made the tag first. GitHub can also refuse to let a workflow tag a commit when the workflow files on `main` have changed since the run started. The owner then makes the release by hand, from the run's commit, with the files in the run's artifact: `gh release create v<version> --target <the run's commit> --title "Clients <version>" <files>`. Until that is done, every new run of that version fails.
 - **A backend release has no signed document.** The run fails, and nothing is published. The next backend release goes out as usual.
 - **A published version is bad.** Yank it on PyPI and deprecate it on npm. Never replace it. The fix goes out with the next backend release.

@@ -52,9 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
+      - uses: ./.github/actions/uv
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -77,9 +75,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
+      - uses: ./.github/actions/uv
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -115,9 +111,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
+      - uses: ./.github/actions/uv
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -168,21 +162,15 @@ jobs:
           tag: ${{ needs.newest.outputs.tag }}
           token: ${{ github.token }}
       # Each side names its own uv. The first pull request has no other side.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: ./base/.github/actions/uv
         if: hashFiles('base/tools/build.py') != ''
-        with:
-          enable-cache: false
-          version-file: base/pyproject.toml
       - name: Generate with the base
         if: hashFiles('base/tools/build.py') != ''
         working-directory: base
         run: |
           uv sync --locked
           uv run --locked python -m tools.build ../openapi.json --generated-only --output ../generated/base
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
-          version-file: head/pyproject.toml
+      - uses: ./head/.github/actions/uv
       - name: Generate with the change
         working-directory: head
         run: |

@@ -36,8 +36,6 @@ workflows = [
 
 [tool.uv]
 package = false
-# The one place that names uv's version. The workflows read it from here.
-required-version = "==0.10.3"
 no-build-isolation-package = ["actionlint-py"]
 
 [tool.uv.sources]

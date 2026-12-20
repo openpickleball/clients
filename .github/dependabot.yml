@@ -20,7 +20,7 @@ updates:
         update-types: [minor, patch]
         exclude-patterns: [openapi-typescript, openapi-fetch]
   - package-ecosystem: github-actions
-    directories: [/, /.github/actions/document]
+    directories: [/, /.github/actions/document, /.github/actions/uv]
     schedule:
       interval: weekly
     groups:

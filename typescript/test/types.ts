@@ -32,6 +32,18 @@ export async function checkTypes(): Promise<void> {
   });
   is<Same<typeof voided.data, undefined>>();
 
+  // A field with a default may be left out of a request.
+  await open.POST("/api/v1/partner/matches", {
+    body: {
+      external_id: "made-up-1",
+      played_on: "2026-12-01",
+      format: "singles",
+      team_a: [{ code: "P-7K3M-QX9H" }],
+      team_b: [{ code: "P-4F8N-2WTC" }],
+      games: [{ team_a: 11, team_b: 7 }],
+    },
+  });
+
   // @ts-expect-error: the code is required.
   await open.GET("/api/v1/partner/players/{code}/ratings");
   // @ts-expect-error: not a path of the partner API.

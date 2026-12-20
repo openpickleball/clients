@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A fake OPEN on a real local port, so the tests cover what is sent."""
 
+import contextlib
 import json
 import threading
 from collections.abc import Callable
@@ -76,7 +77,9 @@ class FakeOpen:
                     self.send_header(name, value)
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
-                self.wfile.write(content)
+                # A test about a timeout hangs up before its answer.
+                with contextlib.suppress(ConnectionError):
+                    self.wfile.write(content)
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _answer
 

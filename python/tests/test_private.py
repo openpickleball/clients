@@ -1,20 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
-"""No frame of a traceback holds a secret: error trackers save every local."""
+"""No frame of this package holds a secret: some error trackers save every local.
+
+The HTTP library's frames can hold what it was sending. They are in the traceback
+of its own errors, which the client passes on whole, and the README says so.
+"""
 
 import base64
 import time
 import traceback
 from collections.abc import Callable
+from pathlib import Path
 from types import TracebackType
 from typing import Any
 
 import httpx2
 import pytest
 
+import openpickleball_client
 from calls import Read, open_client, player_client
 from fake_server import RATINGS, SECRET, Answer, FakeOpen, refusal
 from openpickleball_client import OpenClient, OpenError
 
+PACKAGE = str(Path(openpickleball_client.__file__).parent)
 PLAYER_TOKEN = "made-up-player-token"
 PASSWORD = "made-up-password"
 BASIC = base64.b64encode(b"made-up-id:made-up+client+secret%3A+100%25%2B1").decode()
@@ -41,11 +48,16 @@ def own_frames(tb: TracebackType | None) -> TracebackType | None:
 
 
 def saved_by_an_error_tracker(error: BaseException) -> str:
+    """Every frame of an error the client raises, and its own frames of any other."""
+    passed_on = isinstance(error, httpx2.HTTPError)
     saved: list[str] = []
     for one in chain(error):
         shown = traceback.TracebackException(
             type(one), one, own_frames(one.__traceback__), capture_locals=True
         )
+        if passed_on:
+            shown.stack[:] = [frame for frame in shown.stack if frame.filename.startswith(PACKAGE)]
+            assert shown.stack or one is not error
         saved += [*shown.format(chain=False), repr(one.args), repr(vars(one))]
     return "\n".join(saved)
 
@@ -114,7 +126,7 @@ def test_no_frame_holds_a_players_token(fake_open: FakeOpen, read: Read, break_i
 def test_no_frame_holds_what_was_being_written(
     fake_open: FakeOpen, read: Read, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A write that fails has the header's bytes in the HTTP library's own frames."""
+    """A write that fails comes while the header is being sent."""
 
     def write(self: object, buffer: bytes, timeout: float | None = None) -> None:
         raise httpx2.WriteTimeout("The write took too long.")

@@ -70,12 +70,10 @@ def assert_both_kept(player: BaseException | None) -> None:
     assert functions(club)[-1] == "find_club"
 
 
-def assert_library_dropped_and_both_kept(error: BaseException) -> None:
+def assert_both_behind(error: BaseException) -> None:
     """Walk from the client's error to the platform's, which begins at the KeyError."""
     current: BaseException | None = error
     while current is not None and not isinstance(current, KeyError):
-        files = [frame.filename for frame in traceback.extract_tb(current.__traceback__)]
-        assert not [file for file in files if "httpx2" in file or "httpcore2" in file]
         current = current.__context__
     # A cancel comes from the event loop, and Python links no other error to it.
     if current is not None:
@@ -101,7 +99,7 @@ def test_a_refused_connection_leaves_the_callers_errors(broken: OpenClient) -> N
             handle(call, swallow=False)
 
     assert_both_kept(swallowed.value)
-    assert_library_dropped_and_both_kept(raised.value)
+    assert_both_behind(raised.value)
 
 
 def test_an_async_refused_connection_leaves_the_callers_errors(broken: OpenClient) -> None:
@@ -115,7 +113,7 @@ def test_an_async_refused_connection_leaves_the_callers_errors(broken: OpenClien
         asyncio.run(handle_async(call, swallow=False))
 
     assert_both_kept(swallowed.value)
-    assert_library_dropped_and_both_kept(raised.value)
+    assert_both_behind(raised.value)
 
 
 def slow(fake: FakeOpen) -> OpenClient:
@@ -135,7 +133,7 @@ def test_a_timeout_leaves_the_callers_errors(fake_open: FakeOpen) -> None:
             handle(call, swallow=False)
 
     assert_both_kept(swallowed.value)
-    assert_library_dropped_and_both_kept(raised.value)
+    assert_both_behind(raised.value)
 
 
 @pytest.mark.parametrize("limit", [0.05, 5.0], ids=["cancelled", "timed out"])
@@ -154,4 +152,4 @@ def test_an_async_call_that_is_ended_leaves_the_callers_errors(
         asyncio.run(handle_async(call, swallow=False))
 
     assert_both_kept(swallowed.value)
-    assert_library_dropped_and_both_kept(raised.value)
+    assert_both_behind(raised.value)

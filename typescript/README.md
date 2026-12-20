@@ -117,7 +117,9 @@ A request that cannot be sent, or takes longer than `timeoutSeconds` (30 by defa
 
 An option that does not fit, or a path value that is empty, `.`, or `..`, throws a `TypeError` before anything is sent.
 
-No error or printed client holds your secret or a token, and the client writes no logs.
+No error or printed client shows your secret or a token, and the client writes no logs.
+
+**Check your error tracker.** Some record the local variables of every function in a stack. This client's variables can hold the token or your secret. Set the tracker to record no local variables.
 
 ## License
 

@@ -116,7 +116,9 @@ A request that cannot be sent, or is too slow, raises [httpx2](https://pypi.org/
 
 An option that does not fit, or a path value that is empty, `.`, or `..`, raises `ValueError` before anything is sent.
 
-No error, log line, or `repr` of the client holds your secret or a token. Neither do the client's own variables in a traceback, which some error trackers save. Keep the secret out of your own variables too.
+This client's own errors, log lines, and `repr` never show your secret or a token. Neither do its own variables in a traceback.
+
+**Check your error tracker.** Some record the local variables of every frame in a traceback. When a request cannot be sent, is too slow, or is cancelled, the traceback has the HTTP library's own frames. Their variables can hold the request, with the token or your secret in it. Set the tracker to record no local variables, or to leave out those of `httpx2`, `httpcore2`, and `anyio`. Keep the secret out of your own variables too.
 
 ## License
 

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Keeps the client secret and the tokens out of logs and tracebacks.
 
-An error tracker saves the repr of every local of every frame of a traceback.
+Some error trackers save the repr of every local of every frame of a traceback.
 So a secret is wrapped the moment it enters, and read again only inside the
-expression that writes it into a header.
+expression that writes it into a header. This covers the package's own frames.
+The HTTP library's can hold what it sends, and the README says what to do about it.
 """
 
 import base64

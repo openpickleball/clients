@@ -4,7 +4,6 @@
 import asyncio
 import ipaddress
 import math
-import sys
 import threading
 import time
 from collections.abc import AsyncGenerator, Iterable
@@ -285,23 +284,15 @@ def _checked(response: httpx2.Response) -> httpx2.Response:
 
 
 def _send(http: httpx2.Client, request: httpx2.Request) -> httpx2.Response:
-    handled = sys.exception()
     try:
         return http.send(request)
-    except BaseException as error:
-        _forget_frames(error, handled)
-        raise
     finally:
         _forget_credentials(request)
 
 
 async def _send_async(http: httpx2.AsyncClient, request: httpx2.Request) -> httpx2.Response:
-    handled = sys.exception()
     try:
         return await http.send(request)
-    except BaseException as error:
-        _forget_frames(error, handled)
-        raise
     finally:
         _forget_credentials(request)
 
@@ -309,24 +300,6 @@ async def _send_async(http: httpx2.AsyncClient, request: httpx2.Request) -> http
 def _forget_credentials(request: httpx2.Request) -> None:
     """The HTTP library's errors carry the request, so take the secret off it."""
     request.headers.pop("Authorization", None)
-
-
-def _forget_frames(error: BaseException, handled: BaseException | None) -> None:
-    """Drop the HTTP library's frames: their locals hold the bytes it was writing.
-
-    The errors and their messages stay, so the reason is not lost. Python links
-    these errors to the one the platform was handling when it called. That one,
-    and every error behind it, is the platform's, so the walk stops there. An
-    error can be behind itself, so each one is done once.
-    """
-    seen = {id(handled)}
-    waiting: list[BaseException | None] = [error]
-    while waiting:
-        current = waiting.pop()
-        if current is not None and id(current) not in seen:
-            seen.add(id(current))
-            current.__traceback__ = None
-            waiting += [current.__cause__, current.__context__]
 
 
 def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:

@@ -19,6 +19,8 @@ export interface Answer {
   headers?: Record<string, string>;
   /** Runs before the answer is sent, for tests about several calls at once. */
   before?: () => Promise<unknown>;
+  /** Sent as it is in place of the rest, for answers that are not valid HTTP. */
+  raw?: string;
 }
 
 export interface Received {
@@ -91,8 +93,12 @@ export async function startFakeOpen(context: TestContext): Promise<FakeOpen> {
         body: Buffer.concat(chunks).toString(),
       };
       received.push(request);
-      const { status = 200, body, headers = {}, before } = answerTo(request);
+      const { status = 200, body, headers = {}, before, raw } = answerTo(request);
       await before?.();
+      if (raw !== undefined) {
+        outgoing.socket?.end(raw);
+        return;
+      }
       outgoing.writeHead(status, headers);
       if (body instanceof Uint8Array || typeof body === "string") {
         outgoing.end(body);

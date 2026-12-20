@@ -9,7 +9,7 @@ import httpcore2
 import httpx2
 import pytest
 
-from calls import CODE, Read, open_client, player_client
+from calls import CODE, Read, player_client
 from fake_server import RATINGS, Answer, FakeOpen
 from openpickleball_client import OpenClient
 from openpickleball_client.api.partner import get_partner_player_ratings
@@ -82,7 +82,7 @@ def test_a_refused_connection_keeps_the_librarys_details(read: Read) -> None:
     gone.close()
 
     with pytest.raises(httpx2.ConnectError) as raised:
-        read(open_client(gone))
+        read(player_client(gone))
 
     cause = raised.value.__cause__
     assert "httpx2" in files(raised.value)

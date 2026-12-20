@@ -10,7 +10,6 @@ import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
-from types import TracebackType
 from typing import Any
 
 import httpx2
@@ -20,31 +19,13 @@ import openpickleball_client
 from calls import Read, open_client, player_client
 from fake_server import RATINGS, SECRET, Answer, FakeOpen, refusal
 from openpickleball_client import OpenClient, OpenError
+from tracebacks import chain, own_frames
 
 PACKAGE = str(Path(openpickleball_client.__file__).parent)
 PLAYER_TOKEN = "made-up-player-token"
 PASSWORD = "made-up-password"
 BASIC = base64.b64encode(b"made-up-id:made-up+client+secret%3A+100%25%2B1").decode()
 PRIVATE = (SECRET, "made-up+client+secret", BASIC, "made-up-token-", PLAYER_TOKEN, PASSWORD)
-
-
-def chain(error: BaseException) -> list[BaseException]:
-    """The error and every one behind it, suppressed ones too."""
-    found: list[BaseException] = []
-    waiting: list[BaseException | None] = [error]
-    while waiting:
-        current = waiting.pop()
-        if current is not None and current not in found:
-            found.append(current)
-            waiting += [current.__cause__, current.__context__]
-    return found
-
-
-def own_frames(tb: TracebackType | None) -> TracebackType | None:
-    """Skip this suite's own frames, which hold the made-up secrets on purpose."""
-    while tb and "/tests/" in tb.tb_frame.f_code.co_filename:
-        tb = tb.tb_next
-    return tb
 
 
 def saved_by_an_error_tracker(error: BaseException) -> str:

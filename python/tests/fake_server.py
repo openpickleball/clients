@@ -25,6 +25,8 @@ class Answer:
     headers: dict[str, str] = field(default_factory=dict)
     # Runs before the answer is sent, for tests about several calls at once.
     before: Callable[[], object] | None = None
+    # Sent as it is in place of the rest, for answers that are not valid HTTP.
+    raw: bytes | None = None
 
     def content(self) -> bytes:
         if isinstance(self.body, bytes):
@@ -71,6 +73,10 @@ class FakeOpen:
                 answer = fake.answer(request)
                 if answer.before:
                     answer.before()
+                if answer.raw is not None:
+                    self.wfile.write(answer.raw)
+                    self.close_connection = True
+                    return
                 content = answer.content()
                 self.send_response(answer.status)
                 for name, value in answer.headers.items():

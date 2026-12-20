@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The installed version, which is the backend release the client was built from."""
+"""The version, which is the backend release the client was built from."""
 
-from importlib.metadata import version
-
-__version__ = version("openpickleball-client")
+# The build writes the release here. Never edit it.
+__version__ = "0.0.0"

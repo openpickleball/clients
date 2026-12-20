@@ -99,6 +99,7 @@ def generate_typescript(prepared: Path, project: Path) -> None:
 
 def build_python(project: Path, version: str, output: Path) -> None:
     replace_once(project / "pyproject.toml", f'version = "{UNRELEASED}"', f'version = "{version}"')
+    replace_once(project / PYTHON_PACKAGE / "_version.py", f'"{UNRELEASED}"', f'"{version}"')
     # The locked Hatchling, with no build environment to download one into.
     command = [sys.executable, "-m", "hatchling", "build", "-d", str(output), "-t"]
     run([*command, "sdist"], cwd=project)

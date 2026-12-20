@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# uv would fetch the newest build tools for a package with no wheel, so it may
+# build none. The release builds with the tools uv.lock names.
+env:
+  UV_NO_BUILD: "1"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,6 +45,9 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # actionlint comes with no wheel. Its build tools are in uv.lock too.
+      UV_NO_BUILD: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,9 +159,6 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -162,20 +167,31 @@ jobs:
         with:
           tag: ${{ needs.newest.outputs.tag }}
           token: ${{ github.token }}
-      - name: Generate with both and compare
+      # Each side names its own uv. The first pull request has no other side.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: hashFiles('base/tools/build.py') != ''
+        with:
+          enable-cache: false
+          version-file: base/pyproject.toml
+      - name: Generate with the base
+        if: hashFiles('base/tools/build.py') != ''
+        working-directory: base
+        run: |
+          uv sync --locked
+          uv run --locked python -m tools.build ../openapi.json --generated-only --output ../generated/base
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          version-file: head/pyproject.toml
+      - name: Generate with the change
+        working-directory: head
+        run: |
+          uv sync --locked
+          uv run --locked python -m tools.build ../openapi.json --generated-only --output ../generated/head
+      - name: Compare
         run: |
           set -euo pipefail
-          mkdir -p generated/base generated/head
-          for side in base head; do
-            if [ -f "$side/tools/build.py" ]; then
-              rmdir "generated/$side"
-              (
-                cd "$side"
-                uv sync --locked
-                uv run --locked python -m tools.build ../openapi.json --generated-only --output "../generated/$side"
-              )
-            fi
-          done
+          mkdir -p generated/base
           cd generated
           diff -ruN base head > ../generated.diff || [ $? -eq 1 ]
       - name: Show the difference

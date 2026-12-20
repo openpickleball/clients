@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 from dataclasses import dataclass
@@ -137,13 +138,25 @@ class Packages:
         self.python.mkdir()
         for name, python, package in (
             ("wheel", "3.13", only_file(dist / "pypi", "*.whl")),
-            ("sdist", "3.11", only_file(dist / "pypi", "*.tar.gz")),
+            ("sdist", "3.11", self._built_from_source(dist)),
         ):
             run(["uv", "venv", "--quiet", "--no-project", "--python", python, name], self.python)
             interpreter = str(self.python / name / "bin/python")
             install = ["uv", "pip", "install", "--quiet", "--python", interpreter]
             run([*install, str(package), f"pytest=={version('pytest')}"], self.python)
         shutil.copy(HERE / "test_python_package.py", self.python)
+
+    def _built_from_source(self, dist: Path) -> Path:
+        """Build the source distribution as an installer would, with the locked Hatchling.
+
+        An installer would fetch the newest build tools, which no lock file names.
+        """
+        source, built = self.python / "source", self.python / "built"
+        with tarfile.open(only_file(dist / "pypi", "*.tar.gz")) as archive:
+            archive.extractall(source, filter="data")
+        command = [sys.executable, "-m", "hatchling", "build", "-t", "wheel", "-d", str(built)]
+        run(command, only_file(source, "*"))
+        return only_file(built, "*.whl")
 
     def _install_typescript(self, dist: Path) -> None:
         self.typescript.mkdir()

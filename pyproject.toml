@@ -23,16 +23,27 @@ dev = [
 # Apart from the rest: installing actionlint fetches its binary from GitHub, so
 # only the lint job does it, never a job that builds packages. actionlint
 # checks the workflows' shell code with shellcheck.
-workflows = ["actionlint-py==1.7.12.25", "shellcheck-py"]
+workflows = [
+    "actionlint-py==1.7.12.25",
+    "shellcheck-py",
+    # What actionlint-py's own build needs. It has no wheel, so these are named
+    # here to be locked: see no-build-isolation-package below.
+    "requests",
+    "semver",
+    "setuptools>=61",
+    "wheel",
+]
 
 [tool.uv]
 package = false
+# The one place that names uv's version. The workflows read it from here.
+required-version = "==0.10.3"
+no-build-isolation-package = ["actionlint-py"]
 
 [tool.uv.sources]
-openpickleball-client = { workspace = true }
-
-[tool.uv.workspace]
-members = ["python"]
+# For its dependencies only. Installing it would build it, with build tools uv
+# fetches for that and no lock file names. Tests and mypy read its source.
+openpickleball-client = { path = "python", package = false }
 
 [tool.ruff]
 line-length = 100
@@ -69,7 +80,7 @@ mypy_path = ["$MYPY_CONFIG_FILE_DIR", "$MYPY_CONFIG_FILE_DIR/python/src", "$MYPY
 files = ["tools", "tests", "sandbox", "python"]
 
 [tool.pytest.ini_options]
-pythonpath = [".", "python/tests"]
+pythonpath = [".", "python/src", "python/tests"]
 testpaths = ["tests", "python/tests"]
 addopts = "-ra --import-mode=importlib"
 xfail_strict = true

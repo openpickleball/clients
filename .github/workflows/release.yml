@@ -134,11 +134,13 @@ jobs:
             fi
           }
           answers="$(mktemp -d)"
+          # shellcheck disable=SC2016 # the variables are jq's
           ask https://pypi.org/simple/openpickleball-client/ application/vnd.pypi.simple.v1+json \
             "$answers/pypi.json" '{"versions": [], "files": []}' '
               (.versions | type == "array" and all(type == "string"))
               and (.files | type == "array" and all((.filename, .hashes.sha256) | type == "string"))
             '
+          # shellcheck disable=SC2016 # the variables are jq's
           ask https://registry.npmjs.org/@openpickleball%2Fclient application/json \
             "$answers/npm.json" '{"versions": {}}' '
               (.versions | type == "object")

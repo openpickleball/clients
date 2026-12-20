@@ -1,0 +1,115 @@
+# Contributing to the clients
+
+This guide adds to the [organization contributing guide](https://github.com/openpickleball/.github/blob/main/CONTRIBUTING.md). Read both.
+
+## What is where
+
+| Path | What it holds |
+| --- | --- |
+| `tools/prepare.py` | Cuts the released document down to the partner operations, for both generators. |
+| `tools/build.py` | Generates the code and builds both packages. |
+| `tools/releases.py` | Decides which backend release becomes a client release. |
+| `python/`, `typescript/` | The two packages: the hand-written layer, its tests, and the package's README. |
+| `python/templates/` | Our changed copies of two openapi-python-client templates. |
+| `sandbox/` | Starts the partner sandbox and tests the built packages on it. |
+| `tests/` | Tests of `tools/`, and of the workflows' shape. |
+
+Generated code is never committed. `.gitignore` names the places it goes.
+
+## Set up
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Node 24, Docker, and [gh](https://cli.github.com/) 2.49 or newer.
+
+Download the newest backend release's document and check who signed it:
+
+```bash
+gh release download v0.2.0 --repo openpickleball/backend --pattern openapi.json --pattern openapi.sigstore.json
+gh attestation verify openapi.json --bundle openapi.sigstore.json --repo openpickleball/backend --signer-workflow openpickleball/backend/.github/workflows/release.yml --source-ref refs/tags/v0.2.0
+```
+
+Then install the tools, and generate the code into the checkout, where git ignores it. Do the last step again after a change to `tools/prepare.py`, `tools/build.py`, or a template:
+
+```bash
+uv sync --locked
+(cd typescript && npm ci --ignore-scripts)
+uv run python -m tools.build openapi.json --in-place
+```
+
+## Check
+
+CI runs the same checks. Run them before you open a pull request:
+
+```bash
+uv lock --check
+uv run ruff check . && uv run ruff format --check .
+uv run --group workflows actionlint
+uv run mypy
+uv run pytest
+```
+
+Run pytest on the oldest and the newest Python the package supports, such as `UV_PROJECT_ENVIRONMENT=.venv/3.11 uv run --python 3.11 pytest`.
+
+In `typescript/`:
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+```
+
+Then build both packages, and test what you built on a fresh sandbox of the same release:
+
+```bash
+uv run python -m tools.build openapi.json --version 0.2.0
+uv run python -m sandbox.run test --commit <the release's full commit SHA>
+```
+
+`gh api repos/openpickleball/backend/commits/tags/v0.2.0 --jq .sha` prints the commit. The build writes to `dist/`, which must be empty. The sandbox listens on port 18000, or on `OPEN_SANDBOX_PORT`, and the test removes it at the end. It takes about three minutes, since it waits out a real limit. `python -m sandbox.run start --commit <SHA>` starts one to try things on, and `python -m sandbox.run stop` removes it.
+
+## Rules
+
+- **Both languages do the same.** A change to one hand-written layer comes with the same change, and the same tests, in the other.
+- **No secrets shown.** No error, log line, or printed object may hold a client secret or a token. The tests look for them.
+- **Little is sent again.** One new token after a 401, and one wait after a 429, for each call. Nothing after a timeout or a server error: the platform decides.
+- **The generated code is never edited.** Change the preparation step or a template.
+- **No real data.** Every credential, player, and match in this repository is made up. Never test against production.
+- **No copied backend code.** The backend is AGPL-3.0 and this repository is Apache-2.0.
+- Plain, short sentences. No emojis and no em dashes.
+- Every code file carries an `SPDX-License-Identifier: Apache-2.0` line.
+- Every commit is signed off: `git commit -s`.
+
+## Upgrade a generator
+
+`openapi-python-client`, `openapi-typescript`, and `openapi-fetch` are pinned to one exact version. Upgrade one at a time, in a pull request of its own:
+
+1. Change the pin, and update the lock file.
+2. For openapi-python-client, compare its new `endpoint_module.py.jinja` and `endpoint_macros.py.jinja` with ours in `python/templates/`, and bring their changes over.
+3. Read the difference in the generated code. The `generated-diff` job puts it in its summary and in an artifact.
+4. Run every check above.
+
+A change the partners would see needs the same care as a change to the API: the public names of the hand-written layer follow the backend's [versioning promise](https://partner.openpb.org/versioning/).
+
+## Releases
+
+A client release has the version of the backend release it is built from. Nobody picks a number, and nobody publishes from their own computer. `release.yml` looks for a new backend release once a day:
+
+1. `check` takes the backend's highest release. It stops when that version, or a newer one, is already released here, or when a run already waits for approval of it.
+2. `packages` checks the document's attestation, builds both packages, and tests them on the sandbox.
+3. `gate` makes sure only one run asks for approval. It cancels a run that waits with an older version. Its summary shows the approver the version, the files' hashes, and the changes to the partner contract.
+4. `publish` waits for a reviewer of the `release` environment. It then uploads the tested files to PyPI and npm.
+5. `release` makes the tag and the GitHub release here, which marks the version as done.
+
+To release without waiting a day, start the workflow by hand from `main`. Check `dry_run` to stop after step 2: nothing is published, and nobody is asked. A run from another branch stops there too.
+
+**Before the first release,** the owner sets up the `release` environment, the two trusted publishers, and npm's first, empty version, as the backend's [runbook](https://github.com/openpickleball/backend/blob/main/docs/runbooks/partner-client-publishing-setup.md) says. Until then, `publish` fails.
+
+### When a release goes wrong
+
+- **You reject a run.** Nothing is published. The next daily run asks again. To stop it for good, fix the problem in a new backend release.
+- **Only one registry has the version.** Rerun the failed jobs of that same run ("Re-run failed jobs"). It uses the same files, and skips what is already out. Do it within 14 days: after that, PyPI takes no more files for a version. A new run never finishes another run's version. `check` fails and says so.
+- **Both registries have it, but `release` failed.** Rerun the failed jobs. GitHub can refuse to let a workflow tag a commit when the workflow files on `main` have changed since the run started. The owner then makes the release by hand, from the run's commit, with the files in the run's artifact: `gh release create v<version> --target <the run's commit> --title "Clients <version>" <files>`. Until that is done, every new run of that version fails.
+- **A backend release has no signed document.** The run fails, and nothing is published. The next backend release goes out as usual.
+- **A published version is bad.** Yank it on PyPI and deprecate it on npm. Never replace it. The fix goes out with the next backend release.
+- **The daily run stopped.** GitHub turns off a scheduled workflow after 60 days with no activity in the repository. Turn it on again under Actions.
+
+The jobs of `ci.yml`, `sign-off`, and `pull-request / check` are meant to be required on `main`. A change that renames one must also update the ruleset.

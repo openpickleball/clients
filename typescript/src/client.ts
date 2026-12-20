@@ -33,6 +33,12 @@ interface OpenClientLimits {
   timeoutSeconds?: number;
 }
 
+/** What the layer itself reads of a call's options. */
+interface CallInit {
+  params?: { path?: unknown };
+  signal?: AbortSignal | null;
+}
+
 type Method = "get" | "post" | "put" | "patch" | "delete";
 type PathsWith<M extends Method> = {
   [Path in keyof paths]: paths[Path] extends { [Key in M]: object } ? Path : never;
@@ -104,25 +110,51 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
   const credentials = checkedCredentials(options);
   const tokens =
     credentials &&
-    createTokenStore(credentials, (headers, body) =>
-      send(`${baseUrl}/oauth/token/`, { method: "POST", headers, body }),
+    createTokenStore(credentials, (headers, body, read) =>
+      send(`${baseUrl}/oauth/token/`, { method: "POST", headers, body }, undefined, read),
     );
 
-  function send(url: string, init: RequestInit): Promise<Response> {
+  /**
+   * Send one request and read its whole answer, within the time limit.
+   *
+   * Node 22 and 24 can drop a signal that only another signal or a request
+   * refers to, and then it never fires. So this holds its own controller, and
+   * ends the wait itself instead of leaving that to fetch.
+   */
+  async function send<Answer>(
+    url: string,
+    init: RequestInit,
+    caller: AbortSignal | undefined,
+    read: (response: Response) => Promise<Answer>,
+  ): Promise<Answer> {
+    caller?.throwIfAborted();
     const headers = new Headers(init.headers);
     headers.set("User-Agent", USER_AGENT);
     headers.set("Accept", "application/json");
-    const timeout = AbortSignal.timeout(timeoutSeconds * 1000);
-    const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    // A redirect could take the secret or the token somewhere else.
-    return fetch(new Request(url, { ...init, headers, signal, redirect: "manual" }));
+    const controller = new AbortController();
+    const { signal } = controller;
+    const stop = () => controller.abort(caller?.reason);
+    caller?.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(() => {
+      const message = `OPEN did not answer within ${timeoutSeconds} seconds.`;
+      controller.abort(new DOMException(message, "TimeoutError"));
+    }, timeoutSeconds * 1000);
+    try {
+      // A redirect could take the secret or the token somewhere else.
+      const request = new Request(url, { ...init, headers, signal, redirect: "manual" });
+      return await unlessAborted(fetch(request).then(read), signal);
+    } finally {
+      clearTimeout(timer);
+      caller?.removeEventListener("abort", stop);
+    }
   }
 
-  async function sendCall(request: Request): Promise<Response> {
+  async function sendCall(request: Request, caller: AbortSignal | undefined): Promise<Response> {
     if (new URL(request.url).origin !== origin) {
       throw new TypeError("A request must stay on the base URL's origin.");
     }
-    const { method, signal } = request;
+    const { method } = request;
+    const signal = caller ?? new AbortController().signal;
     // Read once, so that a second try sends the same body.
     const body = request.body === null ? null : await request.arrayBuffer();
     let waited = false;
@@ -135,7 +167,7 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
         sentWith = tokens ? await unlessAborted(tokens.get(rejected), signal) : options.accessToken;
         const headers = new Headers(request.headers);
         headers.set("Authorization", `Bearer ${sentWith}`);
-        return await checked(await send(request.url, { method, headers, body, signal }));
+        return await send(request.url, { method, headers, body }, caller, checked);
       } catch (error) {
         if (!(error instanceof OpenError)) {
           throw error;
@@ -163,9 +195,11 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
   // around the token, the waiting, and the errors.
   const bound = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE") => {
     const call = client[method] as (path: string, init: object) => Promise<unknown>;
-    return async (path: string, init?: { params?: { path?: unknown } }) => {
+    return async (path: string, init?: CallInit) => {
       checkPathValues(init?.params?.path);
-      return call(path, { ...init, fetch: sendCall, Request: globalThis.Request });
+      // The caller's own signal, since the request's copy of it can get lost.
+      const send = (request: Request) => sendCall(request, init?.signal ?? undefined);
+      return call(path, { ...init, fetch: send, Request: globalThis.Request });
     };
   };
   return {

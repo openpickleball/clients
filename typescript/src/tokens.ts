@@ -25,6 +25,13 @@ interface Token {
 const MARGIN_SECONDS = 60;
 const MARGIN_SHARE = 0.1;
 
+/** Sends the token request, and reads the answer within the time limit. */
+type SendTokenRequest = <Answer>(
+  headers: Record<string, string>,
+  body: URLSearchParams,
+  read: (response: Response) => Promise<Answer>,
+) => Promise<Answer>;
+
 /** What an Authorization header can carry. Checked here, since the runtime's own error shows it. */
 export function isSendable(token: unknown): token is string {
   return typeof token === "string" && /^[\x21-\x7e]+$/.test(token);
@@ -34,10 +41,7 @@ export function isSendable(token: unknown): token is string {
  * Calls at the same time share one token request, and its failure. The
  * failure is not kept: the next call asks again.
  */
-export function createTokenStore(
-  credentials: Credentials,
-  send: (headers: Record<string, string>, body: URLSearchParams) => Promise<Response>,
-): TokenStore {
+export function createTokenStore(credentials: Credentials, send: SendTokenRequest): TokenStore {
   let current: Token | undefined;
   let asking: Promise<Token> | undefined;
 
@@ -49,13 +53,15 @@ export function createTokenStore(
       grant_type: "client_credentials",
       scope: scopes.join(" "),
     });
-    const response = await send({ Authorization: `Basic ${basic}` }, body);
-    if (!response.ok) {
-      throw await errorFrom(response);
-    }
-    const { access_token: value, expires_in: lifetime } = objectOf(parsed(await response.text()));
+    const answer = await send({ Authorization: `Basic ${basic}` }, body, async (response) => {
+      if (!response.ok) {
+        throw await errorFrom(response);
+      }
+      return { status: response.status, body: objectOf(parsed(await response.text())) };
+    });
+    const { access_token: value, expires_in: lifetime } = answer.body;
     if (!isSendable(value)) {
-      throw unexpectedAnswer(response.status);
+      throw unexpectedAnswer(answer.status);
     }
     // With no lifetime, the token is used until OPEN refuses it.
     const replaceAt =

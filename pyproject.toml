@@ -65,7 +65,7 @@ strict = true
 python_version = "3.11"
 explicit_package_bases = true
 mypy_path = ["$MYPY_CONFIG_FILE_DIR", "$MYPY_CONFIG_FILE_DIR/python/src", "$MYPY_CONFIG_FILE_DIR/python/tests"]
-files = ["tools", "tests", "python"]
+files = ["tools", "tests", "sandbox", "python"]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "python/tests"]

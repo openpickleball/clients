@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Used with the release's own sandbox/compose.yaml, which run.py downloads.
+# Moves the API to another port, so it can run beside a backend on 8000.
+services:
+  web:
+    ports: !override
+      - "127.0.0.1:${OPEN_SANDBOX_PORT:-18000}:8000"

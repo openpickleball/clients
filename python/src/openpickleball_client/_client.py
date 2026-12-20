@@ -84,7 +84,8 @@ class OpenClient:
         self._async_http: dict[asyncio.AbstractEventLoop, _OpenHttp] = {}
 
     def __repr__(self) -> str:
-        return f"OpenClient(base_url={str(self._base_url)!r})"
+        # A traceback shows a client whose options were refused, with no URL yet.
+        return f"OpenClient(base_url={str(getattr(self, '_base_url', ''))!r})"
 
     def close(self) -> None:
         """Close the connections of the sync calls."""

@@ -294,7 +294,7 @@ def make_release(folder: Path, refs: str, commit: str = COMMIT) -> tuple[int, st
     gh = f"""echo "$*" >> '{calls}'
 case "$*" in
   *matching-refs*) {refs} ;;
-  *commits/*) echo '{{"sha": "{commit}"}}' ;;
+  *commits/refs/tags/*) echo '{{"sha": "{commit}"}}' ;;
   *releases/tags/*) exit 1 ;;
 esac"""
     done = run(

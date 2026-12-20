@@ -47,6 +47,18 @@ def test_every_action_is_pinned_to_a_commit(file: Path) -> None:
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", comment), name
 
 
+DOCS = sorted([*GITHUB.parent.glob("*.md"), *GITHUB.parent.glob("*/README.md")])
+TOOLS = sorted(GITHUB.parent.glob("tools/*.py"))
+
+
+@pytest.mark.parametrize(
+    "file", [*FILES, *DOCS, *TOOLS], ids=lambda file: file.parent.name + "/" + file.name
+)
+def test_a_tags_commit_is_asked_for_by_its_full_name(file: Path) -> None:
+    """GitHub answers 422 for "commits/tags/..." when the tag is an annotated one."""
+    assert "commits/tags/" not in file.read_text("utf-8")
+
+
 @pytest.mark.parametrize("file", WORKFLOWS, ids=lambda file: file.name)
 def test_every_workflow_only_reads_by_default(file: Path) -> None:
     permissions = load(file.name)["permissions"]

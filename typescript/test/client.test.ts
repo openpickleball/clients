@@ -286,6 +286,29 @@ test("a cancelled call does not take the token from others", async (context) => 
   assert.equal(fake.tokenRequests().length, 1);
 });
 
+for (const status of [401, 429]) {
+  test(`a cancel whose reason is an OpenError ${status} is no answer of OPEN`, async (context) => {
+    const fake = await startFakeOpen(context);
+    const client = openClient(fake);
+    await read(client);
+    fake.apiAnswers = [{ before: () => pause(300) }];
+    const controller = new AbortController();
+    const reason =
+      status === 429
+        ? new OpenRateLimitError(429, "made_up", "The platform's own.", [], 0)
+        : new OpenError(401, "made_up", "The platform's own.");
+
+    const cancelled = caught(read(client, controller.signal));
+    await pause(50);
+    controller.abort(reason);
+
+    assert.equal(await cancelled, reason);
+    // The token was good, so the next call uses it again.
+    assert.equal((await read(client)).code, CODE);
+    assert.equal(fake.tokenRequests().length, 1);
+  });
+}
+
 // 401
 
 test("after a 401 gets a new token and sends once more", async (context) => {

@@ -308,6 +308,17 @@ def test_check_stops_for_a_run_that_waits(github: FakeGitHub, tmp_path: Path) ->
     assert outputs(tmp_path)["proceed"] == "false"
 
 
+@pytest.mark.parametrize("stage", ["waiting", "queued"])
+def test_check_leaves_its_own_run_out(github: FakeGitHub, tmp_path: Path, stage: str) -> None:
+    """GitHub may list the later jobs of this run already."""
+    github.add_run(10, "in_progress", "0.2.0")
+    jobs = [{"name": "publish", "status": stage, "conclusion": None}]
+    github.answers["repos/openpickleball/clients/actions/runs/10/jobs"] = jobs
+
+    assert releases.main(["check"]) == 0
+    assert outputs(tmp_path)["proceed"] == "true"
+
+
 def test_check_ignores_runs_of_other_branches(github: FakeGitHub, tmp_path: Path) -> None:
     github.add_run(3, "waiting", "0.2.0", branch="another")
 

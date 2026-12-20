@@ -42,17 +42,20 @@ class Settings:
 
     client_id: str
     client_secret: str
+    event: str
     players: dict[int, str]
 
 
 def read_settings(log: str) -> Settings:
     values = dict(re.findall(r"^(client_id|client_secret):\s+(\S+)\s*$", log, re.MULTILINE))
     players = re.findall(r"^\s*sandbox-player-(\d+)\s+(P-\S+)", log, re.MULTILINE)
-    if len(values) != 2 or not players:
-        raise SandboxError("The sandbox's setup step printed no credentials or players.")
+    event = re.search(r"^Event code:\s+(E-\S+)\s*$", log, re.MULTILINE)
+    if len(values) != 2 or not event or not players:
+        raise SandboxError("The sandbox's setup step printed no credentials, Event, or players.")
     return Settings(
         values["client_id"],
         values["client_secret"],
+        event[1],
         {int(number): code for number, code in players},
     )
 
@@ -102,6 +105,7 @@ def environment_for(settings: Settings, readme: Path, players: tuple[int, int]) 
         "OPEN_BASE_URL": f"http://localhost:{PORT}",
         "CLIENT_ID": settings.client_id,
         "CLIENT_SECRET": settings.client_secret,
+        "EVENT": settings.event,
         # Each language has its own two players: the same match twice is refused.
         "PLAYER": settings.players[players[0]],
         "OPPONENT": settings.players[players[1]],
@@ -226,6 +230,7 @@ def main(arguments: list[str] | None = None) -> int:
             settings = start(options.commit)
             print(f"OPEN_BASE_URL=http://localhost:{PORT}")
             print(f"CLIENT_ID={settings.client_id}\nCLIENT_SECRET={settings.client_secret}")
+            print(f"EVENT={settings.event}")
             for number, code in settings.players.items():
                 print(f"sandbox-player-{number}: {code}")
     except (SandboxError, OSError, subprocess.CalledProcessError) as error:

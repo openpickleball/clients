@@ -26,8 +26,8 @@ const credentials = { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, scopes: 
 const open = createOpenClient({ ...credentials, baseUrl: OPEN_BASE_URL });
 const params = { path: { code: PLAYER } };
 const { data } = await open.GET("/api/v1/partner/players/{code}/ratings", { params });
-for (const [format, rating] of Object.entries(data.ratings)) {
-  console.log(format, rating.rating, "reliability", rating.reliability, "(demonstration)");
+for (const [name, rating] of Object.entries(data.ratings)) {
+  console.log(name, rating.rating, "reliability", rating.reliability, "demo", rating.demonstration);
 }
 ```
 
@@ -35,23 +35,42 @@ Always show a rating's reliability beside it. The [integration guide](https://pa
 
 In production, leave out `baseUrl`.
 
+If you run Node with `NODE_USE_ENV_PROXY=1`, add `localhost` to `NO_PROXY`. Otherwise Node sends the sandbox requests, and the secret in them, to your proxy.
+
 ## Calls
 
-Call an operation by its method and path, as the [API reference](https://partner.openpb.org/api/) writes them: `open.GET`, `open.POST`, `open.PUT`, `open.PATCH`, and `open.DELETE`. Each returns `data`, typed, and `response`, for the status and the headers. `data` is `undefined` when the answer has no body. To send a match:
+Call an operation by its method and path, as the [API reference](https://partner.openpb.org/api/) writes them: `open.GET`, `open.POST`, `open.PUT`, `open.PATCH`, and `open.DELETE`. Each returns `data`, typed, and `response`, for the status and the headers. `data` is `undefined` when the answer has no body.
+
+### Send a match
+
+This needs the `matches:write` scope, so the example makes a client with it. Set `EVENT` to your Event's OPEN Code, and `PLAYER` and `OPPONENT` to the OPEN Codes of two players. The sandbox prints all three.
 
 ```ts
-const { data: recorded } = await open.POST("/api/v1/partner/matches", {
-  body: {
-    external_id: "my-league-match-1",
-    event: "E-7K3M-QX9H",
-    played_on: "2026-12-01",
-    format: "singles",
-    team_a: [{ platform_player_id: "my-player-1" }],
-    team_b: [{ platform_player_id: "my-player-2" }],
-    games: [{ team_a: 11, team_b: 7 }],
-  },
+import type { components } from "@openpickleball/client";
+
+const { EVENT = "", OPPONENT = "" } = process.env;
+const sender = createOpenClient({
+  ...credentials,
+  scopes: ["matches:write"],
+  baseUrl: OPEN_BASE_URL,
 });
+const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+const body: components["schemas"]["MatchSubmissionIn"] = {
+  external_id: "my-league-match-1",
+  event: EVENT,
+  played_on: yesterday.toISOString().slice(0, 10),
+  format: "singles",
+  team_a: [{ code: PLAYER }],
+  team_b: [{ code: OPPONENT }],
+  games: [{ team_a: 11, team_b: 7 }],
+};
+const { data: recorded } = await sender.POST("/api/v1/partner/matches", { body });
+console.log(recorded.code, recorded.status);
 ```
+
+The date played must be within the last 30 days. Give each match an `external_id` of its own: it is how OPEN knows a match it already has. You can also name a player by `platform_player_id`, your own ID for them, once it is linked.
+
+### Good to know
 
 The types are exported as `components`, such as `components["schemas"]["MatchSubmissionIn"]`.
 
@@ -69,7 +88,10 @@ For a player who used Log in with OPEN, pass the player's token instead: `create
 
 The client waits the seconds OPEN asks for, once for each call, up to `maxWaitSeconds` (60 by default). After a second 429, or when the wait is longer, it throws `OpenRateLimitError`. With `maxWaitSeconds: 0` it never waits.
 
-Nothing else is sent again. After a timeout, OPEN may or may not have handled the request. Before you send a match again, read it by its `external_id`.
+Nothing else is sent again. After a timeout or a server error, OPEN may or may not have handled the request. The integration guide's [Idempotency](https://partner.openpb.org/guides/integration/#idempotency) section says what to do:
+
+- **A match.** Send it again with the same `external_id`, within 30 days of the date played. OPEN never records it twice. An `errors` item with the code `duplicate_external_id` means the first request was recorded.
+- **A correction or a void.** Do not repeat it before you read the match. The first one voids it, so its status, and its `correction`, tell you whether OPEN has it.
 
 ## Errors
 
@@ -77,7 +99,7 @@ Nothing else is sent again. After a timeout, OPEN may or may not have handled th
 import { OpenError, OpenRateLimitError } from "@openpickleball/client";
 
 try {
-  await open.POST("/api/v1/partner/matches", { body });
+  await sender.POST("/api/v1/partner/matches", { body });
 } catch (error) {
   if (error instanceof OpenRateLimitError) {
     console.log("Try again in", error.retryAfter, "seconds");
@@ -92,6 +114,8 @@ try {
 Compare `code`, never `message`. The [error codes](https://partner.openpb.org/error-codes/) page lists them. `code` is `undefined` when the answer was not OPEN's, such as a proxy's error page. The token endpoint's errors use the same type.
 
 A request that cannot be sent, or takes longer than `timeoutSeconds` (30 by default), throws `fetch`'s own error: a `TypeError`, or a `DOMException` named `TimeoutError`.
+
+An option that does not fit, or a path value that is empty, `.`, or `..`, throws a `TypeError` before anything is sent.
 
 No error or printed client holds your secret or a token, and the client writes no logs.
 

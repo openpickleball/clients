@@ -10,12 +10,14 @@ import sys
 import time
 import uuid
 from collections.abc import Iterator
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
 
+import openpickleball_client
 from openpickleball_client import OpenClient, OpenError, OpenRateLimitError
 from openpickleball_client.api.partner import (
     get_partner_match,
@@ -79,17 +81,44 @@ def current_token(client: OpenClient) -> str:
     return token.value.reveal()
 
 
+def readme_examples() -> list[str]:
+    readme = Path(os.environ["README"]).read_text(encoding="utf-8")
+    return re.findall(r"```python\n(.*?)```", readme, re.DOTALL)
+
+
+def run_example(code: str) -> str:
+    done = subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert done.returncode == 0
+    return done.stdout
+
+
 @normal
 def test_the_readme_reads_a_rating_in_under_ten_lines() -> None:
-    readme = Path(os.environ["README"]).read_text(encoding="utf-8")
-    found = re.search(r"```python\n(.*?)```", readme, re.DOTALL)
-    assert found
-    code = found[1]
+    code = readme_examples()[0]
     assert len([line for line in code.splitlines() if line.strip()]) < 10
 
-    shown = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert re.search(r"singles \d\.\d+ reliability \d", run_example(code))
 
-    assert re.search(r"singles \d\.\d+ reliability \d", shown.stdout)
+
+@normal
+def test_the_readme_works_from_top_to_bottom() -> None:
+    """Each example goes on from the ones before, as a reader would."""
+    examples = readme_examples()
+    assert len(examples) == 3
+    name = "my-league-match-1"
+    assert name in examples[1]
+    code = "\n".join(examples).replace(name, f"python-readme-{uuid.uuid4()}")
+
+    shown = run_example(code)
+
+    assert re.search(r"^M-\S+ \w+$", shown, re.MULTILINE)
+    # The last example sends the same match once more, to show an error.
+    assert re.search(r"^409 duplicate_match ", shown, re.MULTILINE)
+    assert re.search(r"^external_id duplicate_external_id ", shown, re.MULTILINE)
+
+
+def test_names_the_version_of_the_package() -> None:
+    assert openpickleball_client.__version__ == version("openpickleball-client")
 
 
 @normal
@@ -97,7 +126,8 @@ def test_reads_a_rating(client: OpenClient) -> None:
     ratings = get_partner_player_ratings.sync(PLAYER, client=client)
 
     assert ratings.code == PLAYER
-    assert ratings.demonstration is True
+    # False from the day OPEN ratings are official.
+    assert isinstance(ratings.demonstration, bool)
     assert 0 <= ratings.ratings["singles"].reliability <= 100
 
 
@@ -206,13 +236,16 @@ def test_422_names_the_invalid_field(client: OpenClient) -> None:
 @throttled
 def test_429_raises_past_the_limit_and_else_waits_once() -> None:
     with open_client("ratings:read", max_wait_seconds=0) as hasty:
+        # Two fit in a minute. A new minute may begin once on the way, so two
+        # more may fit, and the fifth never does.
         with pytest.raises(OpenRateLimitError) as raised:
-            [get_partner_player_ratings.sync(PLAYER, client=hasty) for _ in range(4)]
+            [get_partner_player_ratings.sync(PLAYER, client=hasty) for _ in range(5)]
+        refused = time.monotonic()
         assert raised.value.code == "throttled"
         assert raised.value.retry_after
         assert 1 <= raised.value.retry_after <= 60
 
     with open_client("ratings:read") as patient:
-        started = time.monotonic()
+        # From the refusal on: the minute may end before this call begins.
         assert get_partner_player_ratings.sync(PLAYER, client=patient).code == PLAYER
-        assert time.monotonic() - started >= raised.value.retry_after - 1
+        assert time.monotonic() - refused >= raised.value.retry_after - 1

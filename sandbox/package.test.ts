@@ -86,22 +86,49 @@ async function revoke(token: string): Promise<void> {
   assert.equal(answer.status, 200);
 }
 
+function readmeExamples(): string[] {
+  const readme = readFileSync(setting("README"), "utf8");
+  return [...readme.matchAll(/```ts\n(.*?)```/gs)].map((found) => found[1] ?? "");
+}
+
+function runExample(code: string): string {
+  writeFileSync("readme.mts", code);
+  // The compiler reads it too, as a reader's own project would.
+  const options = "--noEmit --strict --target es2023 --module nodenext --types node";
+  execFileSync("npx", ["tsc", ...options.split(" "), "readme.mts"], { stdio: "inherit" });
+  return execFileSync(process.execPath, ["readme.mts"], { encoding: "utf8" });
+}
+
 test("the README reads a rating in under ten lines", normal, () => {
-  const code = /```ts\n(.*?)```/s.exec(readFileSync(setting("README"), "utf8"))?.[1] ?? "";
+  const code = readmeExamples()[0] ?? "";
   const lines = code.split("\n").filter((line) => line.trim() !== "");
   assert.ok(lines.length > 0 && lines.length < 10);
-  writeFileSync("readme.mts", code);
 
-  const shown = execFileSync(process.execPath, ["readme.mts"], { encoding: "utf8" });
+  assert.match(runExample(code), /singles \d\.\d+ reliability \d/);
+});
 
-  assert.match(shown, /singles \d\.\d+ reliability \d/);
+test("the README works from top to bottom", normal, () => {
+  // Each example goes on from the ones before, as a reader would.
+  const examples = readmeExamples();
+  assert.equal(examples.length, 3);
+  const name = "my-league-match-1";
+  assert.ok(examples[1]?.includes(name));
+  const code = examples.join("\n").replace(name, `typescript-readme-${randomUUID()}`);
+
+  const shown = runExample(code);
+
+  assert.match(shown, /^M-\S+ \w+$/m);
+  // The last example sends the same match once more, to show an error.
+  assert.match(shown, /^409 duplicate_match /m);
+  assert.match(shown, /duplicate_external_id/);
 });
 
 test("reads a rating", normal, async () => {
   const ratings = await read(openClient());
 
   assert.equal(ratings.code, player);
-  assert.equal(ratings.demonstration, true);
+  // False from the day OPEN ratings are official.
+  assert.equal(typeof ratings.demonstration, "boolean");
   assert.ok((ratings.ratings.singles?.reliability ?? -1) >= 0);
 });
 
@@ -181,17 +208,20 @@ test("429 throws past the limit, and else waits once", throttled, async () => {
   const hasty = openClient(["ratings:read"], { maxWaitSeconds: 0 });
   const error = await refused(
     (async () => {
-      for (let sent = 0; sent < 4; sent += 1) {
+      // Two fit in a minute. A new minute may begin once on the way, so two
+      // more may fit, and the fifth never does.
+      for (let sent = 0; sent < 5; sent += 1) {
         await read(hasty);
       }
     })(),
   );
+  const refusedAt = performance.now();
   assert.ok(error instanceof OpenRateLimitError);
   assert.equal(error.code, "throttled");
   const { retryAfter = 0 } = error;
   assert.ok(retryAfter >= 1 && retryAfter <= 60);
 
-  const started = performance.now();
+  // From the refusal on: the minute may end before this call begins.
   assert.equal((await read(openClient(["ratings:read"]))).code, player);
-  assert.ok((performance.now() - started) / 1000 >= retryAfter - 1);
+  assert.ok((performance.now() - refusedAt) / 1000 >= retryAfter - 1);
 });

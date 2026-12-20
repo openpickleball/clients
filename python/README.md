@@ -28,7 +28,7 @@ key, secret = os.environ["CLIENT_ID"], os.environ["CLIENT_SECRET"]
 client = OpenClient(client_id=key, client_secret=secret, scopes=["ratings:read"], base_url=url)
 player = get_partner_player_ratings.sync(os.environ["PLAYER"], client=client)
 for name, rating in player.ratings.additional_properties.items():
-    print(name, rating.rating, "reliability", rating.reliability, "(demonstration)")
+    print(name, rating.rating, "reliability", rating.reliability, "demo", rating.demonstration)
 ```
 
 Always show a rating's reliability beside it. The [integration guide](https://partner.openpb.org/guides/integration/#showing-open-ratings) has all the display rules.
@@ -45,26 +45,36 @@ Each operation is a module named by its operation ID, in `openpickleball_client.
 | `asyncio` | The same, for `await`. |
 | `sync_detailed`, `asyncio_detailed` | A `Response` with `status_code`, `headers`, and the answer in `parsed`. |
 
-The types are in `openpickleball_client.models`. To send a match:
+The types are in `openpickleball_client.models`.
+
+### Send a match
+
+This needs the `matches:write` scope, so the example makes a client with it. Set `EVENT` to your Event's OPEN Code, and `PLAYER` and `OPPONENT` to the OPEN Codes of two players. The sandbox prints all three.
 
 ```python
 import datetime
 from openpickleball_client.api.partner import submit_partner_match
 from openpickleball_client.models import GameScoreIn, MatchFormat, MatchSubmissionIn, PlayerRefIn
 
+client = OpenClient(client_id=key, client_secret=secret, scopes=["matches:write"], base_url=url)
 match = MatchSubmissionIn(
     external_id="my-league-match-1",
-    event="E-7K3M-QX9H",
-    played_on=datetime.date(2026, 12, 1),
+    event=os.environ["EVENT"],
+    played_on=datetime.date.today() - datetime.timedelta(days=1),
     format_=MatchFormat.SINGLES,
-    team_a=[PlayerRefIn(platform_player_id="my-player-1")],
-    team_b=[PlayerRefIn(platform_player_id="my-player-2")],
+    team_a=[PlayerRefIn(code=os.environ["PLAYER"])],
+    team_b=[PlayerRefIn(code=os.environ["OPPONENT"])],
     games=[GameScoreIn(team_a=11, team_b=7)],
 )
 recorded = submit_partner_match.sync(client=client, body=match)
+print(recorded.code, recorded.status)
 ```
 
-OPEN may add a value to an answer's enum at any time. A value this version does not know arrives as plain text, so handle unknown values.
+The date played must be within the last 30 days. Give each match an `external_id` of its own: it is how OPEN knows a match it already has. You can also name a player by `platform_player_id`, your own ID for them, once it is linked.
+
+### Good to know
+
+OPEN may add a value to an answer's enum at any time. A value this version does not know arrives as plain text or a number, so handle unknown values.
 
 One client can serve many threads, or many asyncio tasks. Make one and keep it, so its token is used again. Use it in a `with` or `async with` block, or call `close()` or `await aclose()`, to close its connections.
 
@@ -78,7 +88,10 @@ For a player who used Log in with OPEN, pass the player's token instead: `OpenCl
 
 The client waits the seconds OPEN asks for, once for each call, up to `max_wait_seconds` (60 by default). After a second 429, or when the wait is longer, it raises `OpenRateLimitError`. With `max_wait_seconds=0` it never waits.
 
-Nothing else is sent again. After a timeout, OPEN may or may not have handled the request. Before you send a match again, read it by its `external_id`.
+Nothing else is sent again. After a timeout or a server error, OPEN may or may not have handled the request. The integration guide's [Idempotency](https://partner.openpb.org/guides/integration/#idempotency) section says what to do:
+
+- **A match.** Send it again with the same `external_id`, within 30 days of the date played. OPEN never records it twice. An `errors` item with the code `duplicate_external_id` means the first request was recorded.
+- **A correction or a void.** Do not repeat it before you read the match. The first one voids it, so its status, and its `correction`, tell you whether OPEN has it.
 
 ## Errors
 
@@ -97,9 +110,13 @@ except OpenError as error:
 
 Compare `code`, never `message`. The [error codes](https://partner.openpb.org/error-codes/) page lists them. `code` is `None` when the answer was not OPEN's, such as a proxy's error page. The token endpoint's errors use the same type.
 
-A request that cannot be sent, or takes longer than `timeout_seconds` (30 by default), raises [httpx2](https://pypi.org/project/httpx2/)'s own error, an `httpx2.TransportError`.
+`code` is also `None` for a success answer whose JSON this client cannot read.
 
-No error, log line, or `repr` of the client holds your secret or a token.
+A request that cannot be sent, or is too slow, raises [httpx2](https://pypi.org/project/httpx2/)'s own error, an `httpx2.TransportError`. `timeout_seconds` (30 by default) is the limit for each step of a request: connecting, sending, and each wait for more of the answer. A whole call can take longer.
+
+An option that does not fit, or a path value that is empty, `.`, or `..`, raises `ValueError` before anything is sent.
+
+No error, log line, or `repr` of the client holds your secret or a token. Neither do the client's own variables in a traceback, which some error trackers save. Keep the secret out of your own variables too.
 
 ## License
 

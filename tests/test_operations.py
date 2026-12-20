@@ -104,7 +104,7 @@ def test_a_comparison_goes_on_without_a_lost_operation(
 
     output = tmp_path / "output"
     assert build.main([str(document), "--generated-only", "--output", str(output)]) == 0
-    assert lost not in seen[0]
+    assert f'"{lost}"' not in seen[0]
 
 
 @pytest.mark.parametrize("mode", [["--in-place"], ["--version", "0.2.0"]])

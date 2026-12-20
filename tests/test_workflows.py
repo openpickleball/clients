@@ -47,7 +47,8 @@ def test_every_action_is_pinned_to_a_commit(file: Path) -> None:
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", comment), name
 
 
-DOCS = sorted([*GITHUB.parent.glob("*.md"), *GITHUB.parent.glob("*/README.md")])
+# Not every folder: pytest writes a README of its own in its cache.
+DOCS = sorted([*GITHUB.parent.glob("*.md"), *GITHUB.parent.glob("[a-z]*/README.md")])
 TOOLS = sorted(GITHUB.parent.glob("tools/*.py"))
 
 

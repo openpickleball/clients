@@ -27,7 +27,8 @@ runs:
         BACKEND: openpickleball/backend
       run: |
         set -euo pipefail
-        commit="$(gh api "repos/$BACKEND/commits/tags/$TAG" --jq .sha)"
+        # With "refs/", since GitHub finds no commit for an annotated tag without it.
+        commit="$(gh api "repos/$BACKEND/commits/refs/tags/$TAG" --jq .sha)"
         gh release download "$TAG" --repo "$BACKEND" --pattern openapi.json --pattern openapi.sigstore.json
         gh attestation verify openapi.json --bundle openapi.sigstore.json --repo "$BACKEND" \
           --signer-workflow "$BACKEND/.github/workflows/release.yml" \

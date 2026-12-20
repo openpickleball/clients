@@ -65,7 +65,7 @@ uv run python -m tools.build openapi.json --version 0.2.0
 uv run python -m sandbox.run test --commit <the release's full commit SHA>
 ```
 
-`gh api repos/openpickleball/backend/commits/tags/v0.2.0 --jq .sha` prints the commit. The build writes to `dist/`, which must be empty. The sandbox listens on port 18000, or on `OPEN_SANDBOX_PORT`, and the test removes it at the end. It takes about three minutes, since it waits out a real limit. `python -m sandbox.run start --commit <SHA>` starts one to try things on, and `python -m sandbox.run stop` removes it.
+`gh api repos/openpickleball/backend/commits/refs/tags/v0.2.0 --jq .sha` prints the commit. The build writes to `dist/`, which must be empty. The sandbox listens on port 18000, or on `OPEN_SANDBOX_PORT`, and the test removes it at the end. It takes about three minutes, since it waits out a real limit. `python -m sandbox.run start --commit <SHA>` starts one to try things on, and `python -m sandbox.run stop` removes it.
 
 ## Rules
 

@@ -173,7 +173,8 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
         headers.set("Authorization", `Bearer ${sentWith}`);
         return await send(request.url, { method, headers, body }, caller, checked);
       } catch (error) {
-        if (!(error instanceof OpenError)) {
+        // The caller's reason for a cancel can be an OpenError too, and is no answer.
+        if (!(error instanceof OpenError) || (signal.aborted && error === signal.reason)) {
           throw error;
         }
         failure = error;

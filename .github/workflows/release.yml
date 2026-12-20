@@ -221,7 +221,7 @@ jobs:
           # GitHub would put the release on a tag that exists, whatever it points at.
           gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" > refs.json
           if jq --exit-status --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' refs.json > /dev/null; then
-            commit="$(gh api "repos/$GH_REPO/commits/tags/$TAG" | jq --raw-output .sha)"
+            commit="$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" | jq --raw-output .sha)"
             if [ "$commit" != "$GITHUB_SHA" ]; then
               echo "$TAG already points at $commit, but this run built $GITHUB_SHA. Find out who made the tag." >&2
               exit 1

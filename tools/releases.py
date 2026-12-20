@@ -246,7 +246,9 @@ def check() -> None:
         repository = os.environ["GITHUB_REPOSITORY"]
         # In the order a run goes through them. A run that ends meanwhile is
         # then seen at its next stage, never at none.
-        runs = active_runs(repository)
+        # GitHub can list this run's own later jobs already.
+        own_run = int(os.environ["GITHUB_RUN_ID"])
+        runs = [run for run in active_runs(repository) if run.identifier != own_run]
         on_pypi, on_npm = registry_has(PYPI, version), registry_has(NPM, version)
         released = newest_release(github_get(f"repos/{repository}/releases"))
         decision = decide_check(

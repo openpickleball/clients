@@ -64,20 +64,42 @@ def test_everything_else_comes_from_the_package_index() -> None:
     assert sources == {"registry", "virtual"}
 
 
-def test_uv_is_pinned_in_one_place() -> None:
-    assert re.fullmatch(r"==\d+\.\d+\.\d+", PROJECT["tool"]["uv"]["required-version"])
-    for workflow in WORKFLOWS.values():
-        for job in workflow["jobs"].values():
+def test_uv_is_pinned_in_one_place_that_only_the_workflows_read() -> None:
+    """Dependabot runs a uv of its own, and stops at a pin in pyproject.toml."""
+    assert "required-version" not in PROJECT["tool"]["uv"]
+    assert "required-version" not in (ROOT / "python/pyproject.toml").read_text("utf-8")
+    assert not list(ROOT.glob("uv.toml"))
+
+    action = yaml.safe_load((ROOT / ".github/actions/uv/action.yml").read_text("utf-8"))
+    [step] = action["runs"]["steps"]
+    assert step["uses"].startswith("astral-sh/setup-uv@")
+    assert re.fullmatch(r"\d+\.\d+\.\d+", step["with"]["version"])
+
+
+def test_every_job_gets_the_pinned_uv_before_it_uses_it() -> None:
+    for name, workflow in WORKFLOWS.items():
+        for title, job in workflow["jobs"].items():
+            ready = False
             for step in job.get("steps", []):
-                if "setup-uv" in step.get("uses", ""):
-                    # With neither, the action reads the pin from pyproject.toml.
-                    assert "version" not in step["with"]
-                    file = step["with"].get("version-file", "pyproject.toml")
-                    assert Path(file).name == "pyproject.toml"
+                assert "setup-uv" not in step.get("uses", ""), f"{name}/{title}"
+                ready = ready or step.get("uses", "").endswith("/.github/actions/uv")
+                if re.search(r"\buv (sync|run|lock|pip|tool)\b", step.get("run", "")):
+                    assert ready, f"{name}/{title}"
 
 
-def test_a_job_with_the_repository_elsewhere_says_where_the_pin_is() -> None:
+def test_each_side_of_the_comparison_gets_its_own_uv() -> None:
     steps = WORKFLOWS["ci.yml"]["jobs"]["generated-diff"]["steps"]
-    files = [step["with"].get("version-file") for step in steps if "setup-uv" in str(step)]
+    order = [
+        step.get("working-directory") or step["uses"]
+        for step in steps
+        if "uv sync" in step.get("run", "") or step.get("uses", "").endswith("/actions/uv")
+    ]
 
-    assert files == ["base/pyproject.toml", "head/pyproject.toml"]
+    assert order == ["./base/.github/actions/uv", "base", "./head/.github/actions/uv", "head"]
+
+
+def test_dependabot_updates_the_uv_action() -> None:
+    config = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text("utf-8"))
+    [actions] = [one for one in config["updates"] if one["package-ecosystem"] == "github-actions"]
+
+    assert "/.github/actions/uv" in actions["directories"]

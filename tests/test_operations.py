@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from tools import build
 from tools.build import BuildError, write_prepared
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,3 +72,46 @@ def test_a_new_operation_needs_no_edit_and_is_named(tmp_path: Path) -> None:
     write_prepared(file, tmp_path / "prepared.json")
 
     assert "new: made_up_operation" in described(file)
+
+
+def lose_one(tmp_path: Path) -> tuple[Path, str]:
+    document = real()
+    lost = partner_operations(document)[0]
+    lost["security"] = [{"SessionAuth": []}]
+    return written(tmp_path, document), lost["operationId"]
+
+
+def test_a_comparison_goes_on_without_a_lost_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base of a pull request that drops one still has the old list."""
+    document, lost = lose_one(tmp_path)
+    python, typescript = tmp_path / "python", tmp_path / "typescript"
+    seen: list[str] = []
+
+    def generate_python(prepared: Path, project: Path) -> None:
+        seen.append(prepared.read_text("utf-8"))
+        for name in build.GENERATED_PYTHON:
+            (project / build.PYTHON_PACKAGE / name).mkdir(parents=True)
+
+    def generate_typescript(prepared: Path, project: Path) -> None:
+        (project / "src").mkdir(parents=True)
+        (project / build.GENERATED_TYPESCRIPT).touch()
+
+    monkeypatch.setattr(build, "stage", lambda scratch: (python, typescript))
+    monkeypatch.setattr(build, "generate_python", generate_python)
+    monkeypatch.setattr(build, "generate_typescript", generate_typescript)
+
+    output = tmp_path / "output"
+    assert build.main([str(document), "--generated-only", "--output", str(output)]) == 0
+    assert lost not in seen[0]
+
+
+@pytest.mark.parametrize("mode", [["--in-place"], ["--version", "0.2.0"]])
+def test_every_other_build_stops_for_a_lost_operation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: list[str]
+) -> None:
+    document, lost = lose_one(tmp_path)
+
+    assert build.main([str(document), *mode, "--output", str(tmp_path / "output")]) == 1
+    assert lost in capsys.readouterr().err

@@ -51,8 +51,11 @@ ignore = [
     "S607", # git, gh, docker, npm, and node come from PATH on purpose
 ]
 
+[tool.ruff.lint.isort]
+known-first-party = ["openpickleball_client", "fake_server", "tools", "sandbox"]
+
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["S101", "S105", "S106"] # asserts, and made-up credentials
+"**/tests/**" = ["S101", "S105", "S106", "S107"] # asserts, and made-up credentials
 "sandbox/test_*.py" = ["S101", "S105", "S106"]
 "tools/**" = ["T20"] # command line tools print
 "sandbox/run.py" = ["T20"]
@@ -61,11 +64,11 @@ ignore = [
 strict = true
 python_version = "3.11"
 explicit_package_bases = true
-mypy_path = ["$MYPY_CONFIG_FILE_DIR", "$MYPY_CONFIG_FILE_DIR/python/src"]
+mypy_path = ["$MYPY_CONFIG_FILE_DIR", "$MYPY_CONFIG_FILE_DIR/python/src", "$MYPY_CONFIG_FILE_DIR/python/tests"]
 files = ["tools", "tests", "python"]
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", "python/tests"]
 testpaths = ["tests", "python/tests"]
 addopts = "-ra --import-mode=importlib"
 xfail_strict = true

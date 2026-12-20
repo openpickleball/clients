@@ -6,13 +6,16 @@ an error ends up in logs, and those could hold a token.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx2
 
 # A longer number is no wait anyone means, and Python refuses to read a very long one.
 _SECONDS = re.compile(r"[0-9]{1,9}")
+
+Answer = TypeVar("Answer")
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,25 @@ def read_json(response: httpx2.Response) -> Any:
         return response.json()
     except ValueError:
         pass
+    raise unexpected_answer(response)
+
+
+def read_list(response: httpx2.Response) -> list[Any]:
+    """Read a list. An empty object would otherwise pass for an empty one."""
+    items = read_json(response)
+    if isinstance(items, list):
+        return items
+    raise unexpected_answer(response)
+
+
+def read_answer(response: httpx2.Response, read: Callable[[httpx2.Response], Answer]) -> Answer:
+    """Read a success answer, and raise OpenError when its JSON does not fit."""
+    try:
+        return read(response)
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+        # What the generated types raise on JSON of another shape.
+        pass
+    # Raised here, so that the reason, which holds the body, does not come along.
     raise unexpected_answer(response)
 
 

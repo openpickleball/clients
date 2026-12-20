@@ -2,7 +2,7 @@
 Changed copy of openapi-python-client 0.30.0's template (MIT License, see
 THIRD_PARTY_NOTICES). Compare it with the original on every upgrade.
 The calls take the hand-written client, an optional JSON body left out is
-not sent, and a body that is not JSON raises OpenError.
+not sent, and a body that is not the JSON expected raises OpenError.
 -#}
 {% from "property_templates/helpers.jinja" import guarded_statement %}
 {% from "helpers.jinja" import docstring as _docstring %}
@@ -206,7 +206,8 @@ Returns:
 {% endmacro %}
 
 {% macro parse_response(parsed_responses, response) %}
-{% set source = response.source.attribute | replace("response.json()", "read_json(response)") %}
+{% set reader = "read_list(response)" if response.prop.template == "list_property.py.jinja" else "read_json(response)" %}
+{% set source = response.source.attribute | replace("response.json()", reader) %}
 {% if parsed_responses %}{% import "property_templates/" + response.prop.template as prop_template %}
 {% if prop_template.construct %}
 {{ prop_template.construct(response.prop, source) }}

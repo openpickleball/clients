@@ -70,7 +70,8 @@ uv run python -m sandbox.run test --commit <the release's full commit SHA>
 ## Rules
 
 - **Both languages do the same.** A change to one hand-written layer comes with the same change, and the same tests, in the other.
-- **No secrets shown.** No error, log line, or printed object may hold a client secret or a token, and no local variable of a Python frame that can raise: error trackers save those. Wrap one in `Secret` where it enters. The tests look for them.
+- **No secrets shown.** No error, log line, or printed object may hold a client secret or a token, and no local variable of the Python package's own frames that can raise: some error trackers save those. Wrap one in `Secret` where it enters. The tests look for them. The HTTP library's frames, and TypeScript's variables, can hold them, and the READMEs say so.
+- **Errors pass through whole.** Never change the traceback, cause, or context of an error the client did not raise. It can be linked to one of the platform's own.
 - **Little is sent again.** One new token after a 401, and one wait after a 429, for each call. Nothing after a timeout or a server error: the platform decides.
 - **Every build tool is locked.** A package that has to be built, not only downloaded, needs tools that no lock file names. The workflows forbid it (`UV_NO_BUILD`). Only the lint job builds one, actionlint, with tools from `uv.lock`.
 - **The generated code is never edited.** Change the preparation step or a template.
@@ -93,7 +94,7 @@ A change the partners would see needs the same care as a change to the API: the 
 
 ## When the backend removes an operation
 
-A new operation needs no change here. A removed or renamed one stops the build, since a fault in `tools/prepare.py` would look the same. Check the backend's changelog, then change `tools/operations.txt` in a pull request. The `generated-diff` job does not read the list, so it still shows what goes away.
+A new operation needs no change here. A removed or renamed one stops the build, since a fault in `tools/prepare.py` would look the same. Check the backend's changelog, then change `tools/operations.txt` in a pull request. The `generated-diff` job does not show what goes away: it generates both sides from the same document.
 
 ## Releases
 

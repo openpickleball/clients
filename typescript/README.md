@@ -113,7 +113,7 @@ try {
 
 Compare `code`, never `message`. The [error codes](https://partner.openpb.org/error-codes/) page lists them. `code` is `undefined` when the answer was not OPEN's, such as a proxy's error page. The token endpoint's errors use the same type.
 
-A request that cannot be sent, or takes longer than `timeoutSeconds` (30 by default), throws `fetch`'s own error: a `TypeError`, or a `DOMException` named `TimeoutError`. When the token request is what failed, the first error is in `cause`. An answer that is not valid HTTP throws a `TypeError` with no more detail, since the detail can quote a token.
+A request that cannot be sent, or takes longer than `timeoutSeconds` (30 by default), throws `fetch`'s own error: a `TypeError`, or a `DOMException` named `TimeoutError`. When the token request is what failed, the first error is in `cause`. An answer that is not valid HTTP throws a `TypeError` with no more detail, since the detail can quote a token. An answer that breaks off gives `fetch`'s own `TypeError`, and a body over OPEN's size limit can give one instead of the 413.
 
 An option that does not fit, or a path value that is empty, `.`, or `..`, throws a `TypeError` before anything is sent.
 

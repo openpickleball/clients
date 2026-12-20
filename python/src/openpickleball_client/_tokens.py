@@ -6,6 +6,7 @@ error of its own for it. The failure is not kept: the next call asks again.
 """
 
 import asyncio
+import math
 import sys
 import threading
 import time
@@ -59,13 +60,30 @@ class Token:
             body: Any = response.json()
         except (RecursionError, ValueError):
             return None
-        value = token_secret(body.get("access_token")) if isinstance(body, dict) else None
+        if not isinstance(body, dict):
+            return None
+        value, named = token_secret(body.get("access_token")), body.get("expires_in")
+        # An error from here on must not find the token in this frame.
+        del body
         if value is None:
             return None
-        lifetime = body.get("expires_in")
-        if isinstance(lifetime, bool) or not isinstance(lifetime, int | float):
+        if named is None:
             return cls(value, None)
+        lifetime = _seconds(named)
+        if lifetime is None:
+            return None
         return cls(value, asked_at + lifetime - min(_MARGIN_SECONDS, lifetime * _MARGIN_SHARE))
+
+
+def _seconds(value: object) -> float | None:
+    """A finite number, or None. JSON can hold numbers that no float can."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) else None
 
 
 @dataclass(frozen=True)

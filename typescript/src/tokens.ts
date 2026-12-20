@@ -60,14 +60,15 @@ export function createTokenStore(credentials: Credentials, send: SendTokenReques
       return { status: response.status, body: objectOf(parsed(await response.text())) };
     });
     const { access_token: value, expires_in: lifetime } = answer.body;
-    if (!isSendable(value)) {
+    // JSON can hold numbers that JavaScript reads as Infinity.
+    const named = lifetime !== undefined && lifetime !== null;
+    if (!isSendable(value) || (named && !isFiniteNumber(lifetime))) {
       throw unexpectedAnswer(answer.status);
     }
     // With no lifetime, the token is used until OPEN refuses it.
-    const replaceAt =
-      typeof lifetime === "number"
-        ? askedAt + lifetime - Math.min(MARGIN_SECONDS, lifetime * MARGIN_SHARE)
-        : Number.POSITIVE_INFINITY;
+    const replaceAt = isFiniteNumber(lifetime)
+      ? askedAt + lifetime - Math.min(MARGIN_SECONDS, lifetime * MARGIN_SHARE)
+      : Number.POSITIVE_INFINITY;
     current = { value, replaceAt };
     return current;
   }
@@ -90,6 +91,10 @@ export function createTokenStore(credentials: Credentials, send: SendTokenReques
       }
     },
   };
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return Number.isFinite(value);
 }
 
 /** RFC 6749, section 2.3.1: form-encode both before HTTP Basic. */

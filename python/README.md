@@ -112,7 +112,7 @@ Compare `code`, never `message`. The [error codes](https://partner.openpb.org/er
 
 `code` is also `None` for a success answer whose JSON this client cannot read.
 
-A request that cannot be sent, or is too slow, raises [httpx2](https://pypi.org/project/httpx2/)'s own error, an `httpx2.TransportError`. `timeout_seconds` (30 by default) is the limit for each step of a request: connecting, sending, and each wait for more of the answer. A whole call can take longer. When the token request is what failed, the first error is usually in `__cause__`. An answer that breaks off or is not valid HTTP raises an `httpx2.RemoteProtocolError` with no more detail, since the detail can quote a token.
+A request that cannot be sent, or is too slow, raises [httpx2](https://pypi.org/project/httpx2/)'s own error, an `httpx2.TransportError`. `timeout_seconds` (30 by default) is the limit for each step of a request: connecting, sending, and each wait for more of the answer. A whole call can take longer. When the token request is what failed, the first error is usually in `__cause__`. An answer that breaks off or is not valid HTTP raises an `httpx2.RemoteProtocolError` with no more detail, since the detail can quote a token. A connection that is reset gives another `httpx2.TransportError`.
 
 An option that does not fit, or a path value that is empty, `.`, or `..`, raises `ValueError` before anything is sent.
 

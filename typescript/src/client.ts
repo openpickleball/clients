@@ -145,7 +145,8 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
       const request = new Request(url, { ...init, headers, signal, redirect: "manual" });
       return await unlessAborted(fetch(request).then(read), signal);
     } catch (error) {
-      throw withoutAnswer(error);
+      // The caller's reason for a cancel, and the time limit's, go out as they are.
+      throw error === signal.reason ? error : withoutAnswer(error);
     } finally {
       clearTimeout(timer);
       caller?.removeEventListener("abort", stop);

@@ -117,6 +117,8 @@ def copy_for_one_caller(error: Exception, *, with_cause: bool) -> Exception:
     one error for all would mix up what the callers were doing.
     """
     own = copy.copy(error)
+    if isinstance(own, OpenError):
+        own.errors = [*own.errors]
     # These two are the client's own, and have nothing more to tell.
     if with_cause and not isinstance(error, OpenError | httpx2.RemoteProtocolError):
         own.__cause__ = error

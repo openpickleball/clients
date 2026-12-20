@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: Apache-2.0
+# Publishes both clients for the newest backend release. It looks once a day,
+# and a maintainer can start it by hand. Nothing reaches PyPI, npm, or this
+# repository's releases before a reviewer approves the "release" environment.
+# CONTRIBUTING.md, "Releases", explains each step and what to do when one fails.
+name: Release
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and test only. Publish nothing and ask for no approval.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      artifact: ${{ steps.check.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a backend release with no client release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: python3 -m tools.releases check
+
+  packages:
+    needs: check
+    if: needs.check.outputs.proceed == 'true'
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ needs.check.outputs.tag }}
+      version: ${{ needs.check.outputs.version }}
+      artifact-name: ${{ needs.check.outputs.artifact }}
+
+  # One run at a time asks for approval: a newer version replaces an older one.
+  gate:
+    needs: [check, packages]
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write # to cancel a run that waits with an older version
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make sure this is the only run that asks for approval
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          HASHES: ${{ needs.packages.outputs.hashes }}
+        run: python3 -m tools.releases gate
+
+  # The only job that can publish. It has no checkout and runs none of our
+  # code or a dependency's: it uploads the files the earlier jobs tested.
+  publish:
+    needs: [check, packages, gate]
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run && needs.gate.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # trusted publishing, on PyPI and npm
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: dist
+      - name: Check the files and the registries
+        id: registries
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          HASHES: ${{ needs.packages.outputs.hashes }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --check --strict <<< "$HASHES"
+          if [ "$(find . -type f | wc -l)" != "$(wc -l <<< "$HASHES")" ]; then
+            echo "The artifact holds a file the build did not hash." >&2
+            exit 1
+          fi
+
+          # Saves a JSON answer, or {} for a 404. Anything else stops the job.
+          ask() {
+            local status
+            status="$(curl --silent --show-error --max-time 30 --output "$2" --write-out '%{http_code}' "$1")"
+            case "$status" in
+              200) ;;
+              404) echo '{}' > "$2" ;;
+              *) echo "$1 answered $status." >&2; return 1 ;;
+            esac
+          }
+          answers="$(mktemp -d)"
+          ask https://pypi.org/pypi/openpickleball-client/json "$answers/pypi.json"
+          ask https://registry.npmjs.org/@openpickleball%2Fclient "$answers/npm.json"
+
+          newer="$(jq --slurp --raw-output --arg version "$VERSION" '
+            def parts: split(".") | map(tonumber);
+            .[]
+            | (.releases // .versions // {} | keys)[]
+            | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+            | select(parts > ($version | parts))
+          ' "$answers/pypi.json" "$answers/npm.json")"
+          if [ -n "$newer" ]; then
+            echo "A registry already has a newer version: $newer" >&2
+            exit 1
+          fi
+
+          # A rerun may find files that are already out. They must be these.
+          while read -r name published; do
+            local_hash="$(sha256sum "pypi/$name" | cut -d ' ' -f 1)"
+            if [ "$local_hash" != "$published" ]; then
+              echo "PyPI has another $name." >&2
+              exit 1
+            fi
+          done < <(jq --raw-output --arg version "$VERSION" \
+            '.releases[$version] // [] | .[] | "\(.filename) \(.digests.sha256)"' "$answers/pypi.json")
+
+          published="$(jq --raw-output --arg version "$VERSION" \
+            '.versions[$version].dist.integrity // ""' "$answers/npm.json")"
+          if [ -n "$published" ]; then
+            built="sha512-$(openssl dgst -sha512 -binary npm/*.tgz | base64 --wrap 0)"
+            if [ "$built" != "$published" ]; then
+              echo "npm has another package of this version." >&2
+              exit 1
+            fi
+            echo "npm=done" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/pypi
+          skip-existing: true
+      - name: Publish to npm
+        if: steps.registries.outputs.npm != 'done'
+        run: |
+          set -euo pipefail
+          # Trusted publishing needs npm 11.5.1.
+          printf '%s\n' 11.5.1 "$(npm --version)" | sort --version-sort --check=quiet
+          npm publish ./dist/npm/*.tgz --access public --ignore-scripts
+
+  # Marks the version as done. It needs "publish", so also its approval.
+  release:
+    needs: [check, packages, publish]
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the tag and the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: dist
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+          VERSION: ${{ needs.check.outputs.version }}
+          HASHES: ${{ needs.packages.outputs.hashes }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check --strict <<< "$HASHES")
+          if gh api "repos/$GH_REPO/releases/tags/$TAG" --silent; then
+            echo "$TAG is already released."
+            exit 0
+          fi
+          notes="Clients for the OPEN partner API, built from backend release [$TAG](https://github.com/openpickleball/backend/releases/tag/$TAG).
+
+          - PyPI: [openpickleball-client $VERSION](https://pypi.org/project/openpickleball-client/$VERSION/)
+          - npm: [@openpickleball/client $VERSION](https://www.npmjs.com/package/@openpickleball/client/v/$VERSION)
+          - Changes to the partner contract: [changelog.md](https://github.com/openpickleball/backend/releases/download/$TAG/changelog.md)"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Clients $VERSION" --notes "$notes" dist/pypi/* dist/npm/*

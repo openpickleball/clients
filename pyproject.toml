@@ -20,9 +20,10 @@ dev = [
     "ruff",
     "types-pyyaml",
 ]
-# Apart from the rest: its install fetches the actionlint binary from GitHub,
-# so only the lint job installs it, never a job that builds packages.
-workflows = ["actionlint-py==1.7.12.25"]
+# Apart from the rest: installing actionlint fetches its binary from GitHub, so
+# only the lint job does it, never a job that builds packages. actionlint
+# checks the workflows' shell code with shellcheck.
+workflows = ["actionlint-py==1.7.12.25", "shellcheck-py"]
 
 [tool.uv]
 package = false

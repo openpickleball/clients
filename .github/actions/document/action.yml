@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Released document
+description: Downloads a backend release's OpenAPI document and checks who signed it.
+
+inputs:
+  tag:
+    description: The backend release's tag, such as v0.2.0.
+    required: true
+  token:
+    description: A token that can read public repositories.
+    required: true
+
+outputs:
+  commit:
+    description: The commit the tag points to.
+    value: ${{ steps.document.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download openapi.json and check its attestation
+      id: document
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        BACKEND: openpickleball/backend
+      run: |
+        set -euo pipefail
+        commit="$(gh api "repos/$BACKEND/commits/tags/$TAG" --jq .sha)"
+        gh release download "$TAG" --repo "$BACKEND" --pattern openapi.json --pattern openapi.sigstore.json
+        gh attestation verify openapi.json --bundle openapi.sigstore.json --repo "$BACKEND" \
+          --signer-workflow "$BACKEND/.github/workflows/release.yml" \
+          --source-ref "refs/tags/$TAG" --source-digest "$commit"
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"

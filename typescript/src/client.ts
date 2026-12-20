@@ -2,7 +2,14 @@
 
 import createClient, { type MaybeOptionalInit, type ParseAsResponse } from "openapi-fetch";
 import { clock, LONGEST_TIMER_SECONDS } from "./clock.ts";
-import { errorFrom, OpenError, OpenRateLimitError, parsed, unexpectedAnswer } from "./errors.ts";
+import {
+  errorFrom,
+  OpenError,
+  OpenRateLimitError,
+  objectOf,
+  parsed,
+  unexpectedAnswer,
+} from "./errors.ts";
 import type { paths } from "./schema.ts";
 import { type Credentials, createTokenStore, isSendable } from "./tokens.ts";
 import { VERSION } from "./version.ts";
@@ -156,8 +163,10 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
   // around the token, the waiting, and the errors.
   const bound = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE") => {
     const call = client[method] as (path: string, init: object) => Promise<unknown>;
-    return (path: string, init?: object) =>
-      call(path, { ...init, fetch: sendCall, Request: globalThis.Request });
+    return async (path: string, init?: { params?: { path?: unknown } }) => {
+      checkPathValues(init?.params?.path);
+      return call(path, { ...init, fetch: sendCall, Request: globalThis.Request });
+    };
   };
   return {
     GET: bound("GET"),
@@ -167,6 +176,15 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
     DELETE: bound("DELETE"),
     // The generated types say what each path returns, which no code here can prove.
   } as unknown as OpenClient;
+}
+
+/** These do not stand for themselves in a URL: the request would go to another operation. */
+function checkPathValues(values: unknown): void {
+  for (const value of Object.values(objectOf(values))) {
+    if (["", ".", ".."].includes(String(value))) {
+      throw new TypeError("A value in the path must not be empty, '.', or '..'.");
+    }
+  }
 }
 
 /** Throw for a refusal, and for a success a proxy replaced with its own page. */

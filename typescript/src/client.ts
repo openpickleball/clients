@@ -9,6 +9,7 @@ import {
   objectOf,
   parsed,
   unexpectedAnswer,
+  withoutAnswer,
 } from "./errors.ts";
 import type { paths } from "./schema.ts";
 import { type Credentials, createTokenStore, isSendable } from "./tokens.ts";
@@ -143,6 +144,8 @@ export function createOpenClient(options: OpenClientOptions): OpenClient {
       // A redirect could take the secret or the token somewhere else.
       const request = new Request(url, { ...init, headers, signal, redirect: "manual" });
       return await unlessAborted(fetch(request).then(read), signal);
+    } catch (error) {
+      throw withoutAnswer(error);
     } finally {
       clearTimeout(timer);
       caller?.removeEventListener("abort", stop);

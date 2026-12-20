@@ -71,7 +71,8 @@ uv run python -m sandbox.run test --commit <the release's full commit SHA>
 
 - **Both languages do the same.** A change to one hand-written layer comes with the same change, and the same tests, in the other.
 - **No secrets shown.** No error, log line, or printed object may hold a client secret or a token, and no local variable of the Python package's own frames that can raise: some error trackers save those. Wrap one in `Secret` where it enters. The tests look for them. The HTTP library's frames, and TypeScript's variables, can hold them, and the READMEs say so.
-- **Errors pass through whole.** Never change the traceback, cause, or context of an error the client did not raise. It can be linked to one of the platform's own.
+- **Never change another's error.** Leave the traceback, cause, and context of an error the client did not raise as they are. It can be linked to one of the platform's own. An error that can quote an answer is not passed on: raise a new one in its place, with a fixed text and no link to the first.
+- **One error for each caller.** Calls that share a token request never raise the same error object.
 - **Little is sent again.** One new token after a 401, and one wait after a 429, for each call. Nothing after a timeout or a server error: the platform decides.
 - **Every build tool is locked.** A package that has to be built, not only downloaded, needs tools that no lock file names. The workflows forbid it (`UV_NO_BUILD`). Only the lint job builds one, actionlint, with tools from `uv.lock`.
 - **The generated code is never edited.** Change the preparation step or a template.

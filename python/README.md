@@ -112,13 +112,13 @@ Compare `code`, never `message`. The [error codes](https://partner.openpb.org/er
 
 `code` is also `None` for a success answer whose JSON this client cannot read.
 
-A request that cannot be sent, or is too slow, raises [httpx2](https://pypi.org/project/httpx2/)'s own error, an `httpx2.TransportError`. `timeout_seconds` (30 by default) is the limit for each step of a request: connecting, sending, and each wait for more of the answer. A whole call can take longer.
+A request that cannot be sent, or is too slow, raises [httpx2](https://pypi.org/project/httpx2/)'s own error, an `httpx2.TransportError`. `timeout_seconds` (30 by default) is the limit for each step of a request: connecting, sending, and each wait for more of the answer. A whole call can take longer. When the token request is what failed, the first error is usually in `__cause__`. An answer that breaks off or is not valid HTTP raises an `httpx2.RemoteProtocolError` with no more detail, since the detail can quote a token.
 
 An option that does not fit, or a path value that is empty, `.`, or `..`, raises `ValueError` before anything is sent.
 
 This client's own errors, log lines, and `repr` never show your secret or a token. Neither do its own variables in a traceback.
 
-**Check your error tracker.** Some record the local variables of every frame in a traceback. When a request cannot be sent, is too slow, or is cancelled, the traceback has the HTTP library's own frames. Their variables can hold the request, with the token or your secret in it. Set the tracker to record no local variables, or to leave out those of `httpx2`, `httpcore2`, and `anyio`. Keep the secret out of your own variables too.
+**Check your error tracker.** Some record the local variables of every frame in a traceback. When a request cannot be sent, is too slow, or is cancelled, or when the connection fails part way through the answer, the traceback has the HTTP library's own frames. Their variables can hold the request or the answer, with a token or your secret in it. Set the tracker to record no local variables. That is the surer choice. The other is to leave out those of `httpx2`, `httpcore2`, `h11`, and `anyio`. Keep the secret out of your own variables too.
 
 ## License
 

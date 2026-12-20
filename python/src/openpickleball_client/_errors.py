@@ -5,6 +5,7 @@ Nothing here keeps the request, the raw body, or the HTTP library's response:
 an error ends up in logs, and those could hold a token.
 """
 
+import copy
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -77,7 +78,7 @@ def error_from(response: httpx2.Response) -> OpenError:
     """Read an API error, an OAuth error, or an answer with neither."""
     try:
         body = response.json()
-    except ValueError:
+    except (RecursionError, ValueError):
         body = None
     if not isinstance(body, dict):
         body = {}
@@ -100,11 +101,33 @@ def unexpected_answer(response: httpx2.Response) -> OpenError:
     return OpenError(response.status_code, None, message, [])
 
 
+def broken_answer(request: httpx2.Request) -> httpx2.RemoteProtocolError:
+    """The error in place of one from the HTTP library that can quote the answer.
+
+    Raise it outside the except block, so that Python does not link the other.
+    """
+    message = "OPEN's answer broke off or was not valid HTTP."
+    return httpx2.RemoteProtocolError(message, request=request)
+
+
+def copy_for_one_caller(error: Exception, *, with_cause: bool) -> Exception:
+    """The failure of a shared request, as an error that only one caller raises.
+
+    Python writes the caller's traceback and context on an error it raises, so
+    one error for all would mix up what the callers were doing.
+    """
+    own = copy.copy(error)
+    # These two are the client's own, and have nothing more to tell.
+    if with_cause and not isinstance(error, OpenError | httpx2.RemoteProtocolError):
+        own.__cause__ = error
+    return own
+
+
 def read_json(response: httpx2.Response) -> Any:
     """Read a success answer's body, which a proxy may have replaced."""
     try:
         return response.json()
-    except ValueError:
+    except (RecursionError, ValueError):
         pass
     raise unexpected_answer(response)
 
@@ -121,7 +144,7 @@ def read_answer(response: httpx2.Response, read: Callable[[httpx2.Response], Ans
     """Read a success answer, and raise OpenError when its JSON does not fit."""
     try:
         return read(response)
-    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+    except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError):
         # What the generated types raise on JSON of another shape.
         pass
     # Raised here, so that the reason, which holds the body, does not come along.

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gets, keeps, and replaces the access token.
 
-Calls at the same time share one token request, and its failure. The failure
-is not kept: the next call asks again.
+Calls at the same time share one token request, and its failure. Each raises an
+error of its own for it. The failure is not kept: the next call asks again.
 """
 
 import asyncio
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -15,7 +16,7 @@ from typing import Any
 
 import httpx2
 
-from ._errors import error_from, unexpected_answer
+from ._errors import copy_for_one_caller, error_from, unexpected_answer
 from ._secrets import Secret, token_secret
 
 now = time.monotonic
@@ -56,7 +57,7 @@ class Token:
     def _read(cls, response: httpx2.Response, asked_at: float) -> "Token | None":
         try:
             body: Any = response.json()
-        except ValueError:
+        except (RecursionError, ValueError):
             return None
         value = token_secret(body.get("access_token")) if isinstance(body, dict) else None
         if value is None:
@@ -67,16 +68,29 @@ class Token:
         return cls(value, asked_at + lifetime - min(_MARGIN_SECONDS, lifetime * _MARGIN_SHARE))
 
 
+@dataclass(frozen=True)
+class _Failure:
+    """Why a token request gave no token, for every call that waited for it."""
+
+    error: Exception
+    # Python puts what the thread was handling behind the error. That is no
+    # other caller's business, so then only the thread itself gets the cause.
+    private: bool = False
+
+    def for_one_caller(self, *, asked: bool) -> Exception:
+        return copy_for_one_caller(self.error, with_cause=asked or not self.private)
+
+
 class TokenStore:
     """The current token of a client ID and secret."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._token: Token | None = None
-        self._waiting: Future[Token | None] | None = None
+        self._waiting: Future[Token | _Failure | None] | None = None
         # Tasks belong to one event loop, so each loop shares its own request.
         # Only while it runs: a task holds its loop, and a loop must be free to go.
-        self._tasks: dict[asyncio.AbstractEventLoop, asyncio.Task[Token]] = {}
+        self._tasks: dict[asyncio.AbstractEventLoop, asyncio.Task[Token | _Failure]] = {}
 
     def get(self, rejected: Secret | None, ask: Callable[[], Token]) -> Secret:
         """Return a token that is not the rejected one, asking for it if needed."""
@@ -87,31 +101,29 @@ class TokenStore:
                     return token.value
                 waiting = self._waiting
                 if waiting is None:
-                    mine = self._waiting = Future[Token | None]()
-            if waiting is None:
-                return self._ask(mine, ask).value
-            shared = waiting.result()
+                    mine = self._waiting = Future[Token | _Failure | None]()
+            shared = waiting.result() if waiting else self._ask(mine, ask)
+            if isinstance(shared, _Failure):
+                raise shared.for_one_caller(asked=waiting is None)
             # None: the thread that asked was interrupted, so ask again.
             if shared:
                 return shared.value
 
-    def _ask(self, mine: "Future[Token | None]", ask: Callable[[], Token]) -> Token:
-        token: Token | None = None
-        failure: Exception | None = None
+    def _ask(
+        self, mine: "Future[Token | _Failure | None]", ask: Callable[[], Token]
+    ) -> Token | _Failure:
+        private = sys.exception() is not None
+        outcome: Token | _Failure | None = None
         try:
-            token = ask()
-        except Exception as error:
-            failure = error
-            raise
+            outcome = ask()
+        except Exception as error:  # noqa: BLE001 (each caller raises its own)
+            outcome = _Failure(error, private)
         finally:
             with self._lock:
-                self._token = token
+                self._token = outcome if isinstance(outcome, Token) else None
                 self._waiting = None
-            if failure:
-                mine.set_exception(failure)
-            else:
-                mine.set_result(token)
-        return token
+            mine.set_result(outcome)
+        return outcome
 
     async def get_async(
         self, rejected: Secret | None, ask: Callable[[], Awaitable[Token]]
@@ -126,19 +138,22 @@ class TokenStore:
                 task = self._tasks[loop] = loop.create_task(self._ask_async(ask))
                 task.add_done_callback(self._forget_task)
         # A cancelled call must not cancel the request others wait for.
-        return (await asyncio.shield(task)).value
+        shared = await asyncio.shield(task)
+        if isinstance(shared, _Failure):
+            raise shared.for_one_caller(asked=False)
+        return shared.value
 
-    def _forget_task(self, task: asyncio.Task[Token]) -> None:
+    def _forget_task(self, task: asyncio.Task[Token | _Failure]) -> None:
         with self._lock:
             # The next call may have started another one already.
             if self._tasks.get(task.get_loop()) is task:
                 del self._tasks[task.get_loop()]
-        # Read the error even when every call that waited was cancelled.
-        if not task.cancelled():
-            task.exception()
 
-    async def _ask_async(self, ask: Callable[[], Awaitable[Token]]) -> Token:
-        token = await ask()
+    async def _ask_async(self, ask: Callable[[], Awaitable[Token]]) -> Token | _Failure:
+        try:
+            token = await ask()
+        except Exception as error:  # noqa: BLE001 (each caller raises its own)
+            return _Failure(error)
         with self._lock:
             self._token = token
         return token

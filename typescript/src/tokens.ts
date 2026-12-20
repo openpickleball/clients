@@ -2,7 +2,7 @@
 // Gets, keeps, and replaces the access token.
 
 import { clock } from "./clock.ts";
-import { errorFrom, objectOf, parsed, unexpectedAnswer } from "./errors.ts";
+import { copyForOneCaller, errorFrom, objectOf, parsed, unexpectedAnswer } from "./errors.ts";
 
 export interface Credentials {
   clientId: string;
@@ -38,8 +38,8 @@ export function isSendable(token: unknown): token is string {
 }
 
 /**
- * Calls at the same time share one token request, and its failure. The
- * failure is not kept: the next call asks again.
+ * Calls at the same time share one token request, and its failure. Each gets an
+ * error of its own for it. The failure is not kept: the next call asks again.
  */
 export function createTokenStore(credentials: Credentials, send: SendTokenRequest): TokenStore {
   let current: Token | undefined;
@@ -83,7 +83,11 @@ export function createTokenStore(credentials: Credentials, send: SendTokenReques
       asking ??= ask().finally(() => {
         asking = undefined;
       });
-      return (await asking).value;
+      try {
+        return (await asking).value;
+      } catch (error) {
+        throw copyForOneCaller(error);
+      }
     },
   };
 }

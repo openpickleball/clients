@@ -81,6 +81,43 @@ export function unexpectedAnswer(status: number): OpenError {
   return new OpenError(status, undefined, message);
 }
 
+const BROKEN_ANSWER = "OPEN's answer broke off or was not valid HTTP.";
+
+/**
+ * The error to throw for a failed request. Node's parser puts what it could
+ * not read on its error, and a token or a signing secret can be in that.
+ */
+export function withoutAnswer(error: unknown): unknown {
+  const quotes =
+    error instanceof Error &&
+    error.cause instanceof Error &&
+    (error.cause.name === "HTTPParserError" || "data" in error.cause);
+  return quotes ? new TypeError(BROKEN_ANSWER) : error;
+}
+
+/**
+ * The failure of a shared request, as an error that only one caller gets: what
+ * a platform or its error tracker writes on it must not show up in another's.
+ */
+export function copyForOneCaller(error: unknown): unknown {
+  if (error instanceof OpenRateLimitError) {
+    const { status, code, message, errors, retryAfter } = error;
+    return new OpenRateLimitError(status, code, message, [...errors], retryAfter);
+  }
+  if (error instanceof OpenError) {
+    return new OpenError(error.status, error.code, error.message, [...error.errors]);
+  }
+  if (error instanceof DOMException) {
+    return new DOMException(error.message, { name: error.name, cause: error });
+  }
+  if (error instanceof TypeError) {
+    // The client's own has nothing more to tell.
+    const cause = error.message === BROKEN_ANSWER ? {} : { cause: error };
+    return new TypeError(error.message, cause);
+  }
+  return error;
+}
+
 /** Parse JSON, or return undefined, which no JSON text gives. */
 export function parsed(text: string): unknown {
   try {

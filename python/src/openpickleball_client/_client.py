@@ -14,7 +14,7 @@ from typing import Any, Self
 import httpx2
 
 from . import _tokens
-from ._errors import OpenError, OpenRateLimitError, error_from
+from ._errors import OpenError, OpenRateLimitError, broken_answer, error_from
 from ._secrets import Secret, basic_secret, token_secret
 from ._tokens import Credentials, Token, TokenStore
 from ._version import __version__
@@ -283,18 +283,29 @@ def _checked(response: httpx2.Response) -> httpx2.Response:
     return response
 
 
+# Their text can quote the answer, with a token or a signing secret in it. A
+# LocalProtocolError is about the request, so it goes to the caller.
+_QUOTE_THE_ANSWER = (httpx2.RemoteProtocolError, httpx2.DecodingError)
+
+
 def _send(http: httpx2.Client, request: httpx2.Request) -> httpx2.Response:
     try:
         return http.send(request)
+    except _QUOTE_THE_ANSWER:
+        pass
     finally:
         _forget_credentials(request)
+    raise broken_answer(request)
 
 
 async def _send_async(http: httpx2.AsyncClient, request: httpx2.Request) -> httpx2.Response:
     try:
         return await http.send(request)
+    except _QUOTE_THE_ANSWER:
+        pass
     finally:
         _forget_credentials(request)
+    raise broken_answer(request)
 
 
 def _forget_credentials(request: httpx2.Request) -> None:

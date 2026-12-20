@@ -188,6 +188,8 @@ def registry_has(url: str) -> bool:
         with urllib.request.urlopen(url, timeout=30):  # noqa: S310 (fixed https addresses)
             return True
     except urllib.error.HTTPError as error:
+        # The error holds the open answer.
+        error.close()
         if error.code == 404:
             return False
         raise ReleaseError(f"{url} answered {error.code}.") from error

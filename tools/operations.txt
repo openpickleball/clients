@@ -1,0 +1,25 @@
+# The partner operations the clients have. Remove one only when the backend did.
+check_partner_matches_bulk
+create_webhook_endpoint
+delete_webhook_endpoint
+get_linked_player
+get_linked_player_eligibility
+get_partner_match
+get_partner_player_ratings
+get_webhook_endpoint
+list_partner_clubs
+list_partner_matches
+list_partner_organizers
+list_partner_player_rating_history
+list_webhook_endpoints
+lookup_partner_ratings
+lookup_partner_ratings_by_body
+rotate_webhook_secret
+send_webhook_test_event
+set_platform_link
+submit_partner_match
+submit_partner_matches_bulk
+update_partner_match
+update_webhook_endpoint
+void_partner_match
+vouch_for_partner_match

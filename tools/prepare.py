@@ -22,9 +22,15 @@ METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 
 # Where a schema holds other schemas. Anything else in it (a default, an
 # example) is data, and may hold a key called "enum" that means nothing here.
-SCHEMA_KEYS = ("items", "additionalProperties", "propertyNames", "contains", "not")
+SCHEMA_KEYS = (
+    *("items", "additionalProperties", "propertyNames", "contains"),
+    *("unevaluatedItems", "unevaluatedProperties", "then", "else"),
+)
 SCHEMA_LISTS = ("anyOf", "oneOf", "allOf", "prefixItems")
 SCHEMA_MAPS = ("properties", "patternProperties", "$defs", "dependentSchemas")
+# Looser here means stricter outside: "not" any text refuses them all, and an
+# "if" that is always true applies its "then" to every value.
+CONDITIONS = ("not", "if")
 
 
 class DocumentError(ValueError):
@@ -118,8 +124,12 @@ def _resolve(document: dict[str, Any], value: dict[str, Any]) -> dict[str, Any]:
 def _target(document: dict[str, Any], ref: str) -> dict[str, Any]:
     if not ref.startswith("#/"):
         raise DocumentError(f"{ref} is not in this document.")
+    parts = ref[2:].split("/")
+    # Whole components are kept or dropped, and loosened once for every use.
+    if len(parts) != 3 or parts[0] != "components":
+        raise DocumentError(f"{ref} does not name a whole component.")
     found: Any = document
-    for part in ref[2:].split("/"):
+    for part in parts:
         key = part.replace("~1", "/").replace("~0", "~")
         if not isinstance(found, dict) or key not in found:
             raise DocumentError(f"{ref} is not in the document.")
@@ -167,6 +177,10 @@ class _Loosener:
         if _is_fixed(schema):
             rest = {key: value for key, value in schema.items() if key not in ("enum", "const")}
             return _type_of(schema) | rest
+        for key in CONDITIONS:
+            if any(_references(schema.get(key))):
+                # The component may be loosened for another place.
+                raise DocumentError(f'A reference inside "{key}" cannot be kept exact.')
         for key in SCHEMA_KEYS:
             self._loosen_member(schema, key)
         for key in SCHEMA_LISTS:

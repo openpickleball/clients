@@ -16,6 +16,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
+from tools import operations
 from tools.prepare import DocumentError, operation_ids, prepare
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -113,6 +114,9 @@ def build_typescript(project: Path, version: str, output: Path) -> None:
 
 def write_prepared(document: Path, target: Path) -> None:
     prepared = prepare(json.loads(document.read_text(encoding="utf-8")))
+    lost = operations.compare(operation_ids(prepared)).lost
+    if lost:
+        raise BuildError(f"The document lacks operations the clients had: {', '.join(lost)}")
     target.write_text(json.dumps(prepared, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 

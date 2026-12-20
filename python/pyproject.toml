@@ -36,7 +36,10 @@ Issues = "https://github.com/openpickleball/clients/issues"
 ignore-vcs = true
 
 [tool.hatch.build.targets.sdist]
+# The oldest one that carries a license expression, so every uploader reads it.
+core-metadata-version = "2.4"
 only-include = ["src", "README.md", "LICENSE", "THIRD_PARTY_NOTICES", "pyproject.toml"]
 
 [tool.hatch.build.targets.wheel]
+core-metadata-version = "2.4"
 packages = ["src/openpickleball_client"]

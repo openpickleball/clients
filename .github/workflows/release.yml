@@ -71,6 +71,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
           HASHES: ${{ needs.packages.outputs.hashes }}
+          OPERATIONS: ${{ needs.packages.outputs.operations }}
         run: python3 -m tools.releases gate
 
   # The only job that can publish. It has no checkout and runs none of our
@@ -81,6 +82,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
+    # A rerun of this job skips "gate". So one run publishes at a time, and the
+    # next one reads the registries after this one is done with them.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write # trusted publishing, on PyPI and npm
@@ -89,6 +95,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      # First, since a version that is only on PyPI is hard to finish.
+      - name: Check that npm can use trusted publishing
+        run: |
+          set -euo pipefail
+          printf '%s\n' 11.5.1 "$(npm --version)" | sort --version-sort --check=quiet
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.check.outputs.artifact }}
@@ -107,24 +118,37 @@ jobs:
             exit 1
           fi
 
-          # Saves a JSON answer, or {} for a 404. Anything else stops the job.
+          # Saves a JSON answer with what is read from it below, or the given one
+          # for a 404. Anything else stops the job: a guess could publish twice.
           ask() {
             local status
-            status="$(curl --silent --show-error --max-time 30 --output "$2" --write-out '%{http_code}' "$1")"
+            status="$(curl --silent --show-error --max-time 30 --header "Accept: $2" --output "$3" --write-out '%{http_code}' "$1")"
             case "$status" in
               200) ;;
-              404) echo '{}' > "$2" ;;
+              404) echo "$4" > "$3" ;;
               *) echo "$1 answered $status." >&2; return 1 ;;
             esac
+            if ! jq --exit-status --arg version "$VERSION" "$5" "$3" > /dev/null; then
+              echo "$1 gave an answer this job cannot read." >&2
+              return 1
+            fi
           }
           answers="$(mktemp -d)"
-          ask https://pypi.org/pypi/openpickleball-client/json "$answers/pypi.json"
-          ask https://registry.npmjs.org/@openpickleball%2Fclient "$answers/npm.json"
+          ask https://pypi.org/simple/openpickleball-client/ application/vnd.pypi.simple.v1+json \
+            "$answers/pypi.json" '{"versions": [], "files": []}' '
+              (.versions | type == "array" and all(type == "string"))
+              and (.files | type == "array" and all((.filename, .hashes.sha256) | type == "string"))
+            '
+          ask https://registry.npmjs.org/@openpickleball%2Fclient application/json \
+            "$answers/npm.json" '{"versions": {}}' '
+              (.versions | type == "object")
+              and (.versions[$version] // {"dist": {"integrity": ""}}
+                | .dist.integrity | type == "string")
+            '
 
           newer="$(jq --slurp --raw-output --arg version "$VERSION" '
             def parts: split(".") | map(tonumber);
-            .[]
-            | (.releases // .versions // {} | keys)[]
+            (.[0].versions[], (.[1].versions | keys[]))
             | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
             | select(parts > ($version | parts))
           ' "$answers/pypi.json" "$answers/npm.json")"
@@ -134,14 +158,19 @@ jobs:
           fi
 
           # A rerun may find files that are already out. They must be these.
+          jq --raw-output --arg version "$VERSION" '
+            .files[]
+            | select(.filename == "openpickleball_client-\($version).tar.gz"
+                or (.filename | startswith("openpickleball_client-\($version)-")))
+            | "\(.filename) \(.hashes.sha256)"
+          ' "$answers/pypi.json" > "$answers/files"
           while read -r name published; do
             local_hash="$(sha256sum "pypi/$name" | cut -d ' ' -f 1)"
             if [ "$local_hash" != "$published" ]; then
               echo "PyPI has another $name." >&2
               exit 1
             fi
-          done < <(jq --raw-output --arg version "$VERSION" \
-            '.releases[$version] // [] | .[] | "\(.filename) \(.digests.sha256)"' "$answers/pypi.json")
+          done < "$answers/files"
 
           published="$(jq --raw-output --arg version "$VERSION" \
             '.versions[$version].dist.integrity // ""' "$answers/npm.json")"
@@ -162,8 +191,6 @@ jobs:
         if: steps.registries.outputs.npm != 'done'
         run: |
           set -euo pipefail
-          # Trusted publishing needs npm 11.5.1.
-          printf '%s\n' 11.5.1 "$(npm --version)" | sort --version-sort --check=quiet
           npm publish ./dist/npm/*.tgz --access public --ignore-scripts
 
   # Marks the version as done. It needs "publish", so also its approval.
@@ -189,6 +216,15 @@ jobs:
         run: |
           set -euo pipefail
           (cd dist && sha256sum --check --strict <<< "$HASHES")
+          # GitHub would put the release on a tag that exists, whatever it points at.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" > refs.json
+          if jq --exit-status --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' refs.json > /dev/null; then
+            commit="$(gh api "repos/$GH_REPO/commits/tags/$TAG" | jq --raw-output .sha)"
+            if [ "$commit" != "$GITHUB_SHA" ]; then
+              echo "$TAG already points at $commit, but this run built $GITHUB_SHA. Find out who made the tag." >&2
+              exit 1
+            fi
+          fi
           if gh api "repos/$GH_REPO/releases/tags/$TAG" --silent; then
             echo "$TAG is already released."
             exit 0

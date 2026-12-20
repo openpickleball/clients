@@ -20,13 +20,16 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 BACKEND = "openpickleball/backend"
-PYPI = "https://pypi.org/pypi/openpickleball-client/{version}/json"
-NPM = "https://registry.npmjs.org/@openpickleball%2Fclient/{version}"
+PYPI = "https://pypi.org/simple/openpickleball-client/"
+NPM = "https://registry.npmjs.org/@openpickleball%2Fclient"
+# Without it, PyPI's Simple API answers with a web page.
+JSON = "application/vnd.pypi.simple.v1+json, application/json;q=0.5"
 WORKFLOW = "release.yml"
 ARTIFACT = "client-packages-"
 PUBLISH_JOB = "publish"
-# Every status of a run that has not ended.
-ACTIVE = ("waiting", "in_progress", "queued", "pending", "requested")
+# Every status of a job that a reviewer let through and that has not ended. One
+# that waits for approval is "waiting".
+APPROVED = ("queued", "pending", "requested", "in_progress")
 PAGE = 100
 
 
@@ -58,10 +61,7 @@ class Run:
     # Known once the run has its packages. None for a dry run.
     version: Version | None
     publishing: bool
-
-    @property
-    def waits(self) -> bool:
-        return self.status == "waiting"
+    waits: bool
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,11 @@ def decide_check(
     return Decision(True, f"Building {version}.")
 
 
-def decide_gate(version: Version, own_run: int, runs: Iterable[Run]) -> Decision:
+def decide_gate(
+    version: Version, own_run: int, *, runs: Iterable[Run], released: Version | None
+) -> Decision:
+    if released and released >= version:
+        return Decision(False, f"The clients were released as {released} since this run began.")
     others = [run for run in runs if run.identifier != own_run]
     for run in others:
         if run.publishing:
@@ -129,18 +133,16 @@ def read_run(
         for artifact in artifacts
         if artifact["name"].startswith(ARTIFACT)
     ]
-    publishing = any(
-        job["name"] == PUBLISH_JOB
-        # A job that waits for approval is "waiting". Once it ended well, the
-        # run still has to make the release here.
-        and (job["status"] in ("queued", "in_progress") or job["conclusion"] == "success")
-        for job in jobs
-    )
+    publish = [job for job in jobs if job["name"] == PUBLISH_JOB]
+    # Once the job ended well, the run still has to make the release here.
+    publishing = any(job["status"] in APPROVED or job["conclusion"] == "success" for job in publish)
+    # The jobs are read after the run, so they know of a wait that just began.
+    waits = run["status"] == "waiting" or any(job["status"] == "waiting" for job in publish)
     version = next((version for version in versions if version), None)
-    return Run(run["id"], run["status"], version, publishing)
+    return Run(run["id"], run["status"], version, publishing, waits)
 
 
-def summary(version: Version, hashes: str) -> str:
+def summary(version: Version, hashes: str, operations: str) -> str:
     release = f"https://github.com/{BACKEND}/releases"
     return f"""## Clients {version}
 
@@ -149,6 +151,7 @@ Approving publishes these files to PyPI and npm, then makes the release here.
 - Backend release: [v{version}]({release}/tag/v{version}). Its document's attestation was checked.
 - Changes to the partner contract: [changelog.md]({release}/download/v{version}/changelog.md)
 - Both packages passed the sandbox tests against that release.
+- They have {operations}.
 
 ```text
 {hashes.strip()}
@@ -182,11 +185,12 @@ def github_post(path: str) -> None:
     run_gh("api", "--method", "POST", path)
 
 
-def registry_has(url: str) -> bool:
-    """Only a 200 or a 404 is an answer: a guess here could publish twice."""
+def registry_has(url: str, version: Version) -> bool:
+    """Only a list or a 404 is an answer: a guess here could publish twice."""
+    request = urllib.request.Request(url, headers={"Accept": JSON})  # noqa: S310 (fixed https addresses)
     try:
-        with urllib.request.urlopen(url, timeout=30):  # noqa: S310 (fixed https addresses)
-            return True
+        with urllib.request.urlopen(request, timeout=30) as answer:  # noqa: S310
+            body = json.load(answer)
     except urllib.error.HTTPError as error:
         # The error holds the open answer.
         error.close()
@@ -195,6 +199,13 @@ def registry_has(url: str) -> bool:
         raise ReleaseError(f"{url} answered {error.code}.") from error
     except OSError as error:
         raise ReleaseError(f"{url} did not answer: {error}") from error
+    except ValueError as error:
+        raise ReleaseError(f"{url} answered something that is not JSON.") from error
+    # A list on PyPI. On npm an object, with the versions as its keys.
+    versions = body.get("versions") if isinstance(body, dict) else None
+    if not isinstance(versions, list | dict):
+        raise ReleaseError(f"{url} answered without its versions.")
+    return str(version) in versions
 
 
 def newest_backend_release() -> Version:
@@ -205,15 +216,19 @@ def newest_backend_release() -> Version:
 
 
 def active_runs(repository: str) -> list[Run]:
+    """Every run on main that has not ended.
+
+    One listing of all runs: with one for each status, a run that changes its
+    status in between could be in none of them.
+    """
     actions = f"repos/{repository}/actions"
     runs: dict[int, Run] = {}
-    for status in ACTIVE:
-        for run in github_get(f"{actions}/workflows/{WORKFLOW}/runs?status={status}"):
-            if run["head_branch"] == "main":
-                base = f"{actions}/runs/{run['id']}"
-                runs[run["id"]] = read_run(
-                    run, github_get(f"{base}/artifacts"), github_get(f"{base}/jobs")
-                )
+    for run in github_get(f"{actions}/workflows/{WORKFLOW}/runs"):
+        if run["head_branch"] == "main" and run["status"] != "completed":
+            base = f"{actions}/runs/{run['id']}"
+            runs[run["id"]] = read_run(
+                run, github_get(f"{base}/artifacts"), github_get(f"{base}/jobs")
+            )
     return list(runs.values())
 
 
@@ -229,16 +244,15 @@ def check() -> None:
         decision, name = Decision(True, f"Dry run of {version}: nothing is published."), "dry-run"
     else:
         repository = os.environ["GITHUB_REPOSITORY"]
-        decision, name = (
-            decide_check(
-                version,
-                released=newest_release(github_get(f"repos/{repository}/releases")),
-                on_pypi=registry_has(PYPI.format(version=version)),
-                on_npm=registry_has(NPM.format(version=version)),
-                runs=active_runs(repository),
-            ),
-            str(version),
+        # In the order a run goes through them. A run that ends meanwhile is
+        # then seen at its next stage, never at none.
+        runs = active_runs(repository)
+        on_pypi, on_npm = registry_has(PYPI, version), registry_has(NPM, version)
+        released = newest_release(github_get(f"repos/{repository}/releases"))
+        decision = decide_check(
+            version, released=released, on_pypi=on_pypi, on_npm=on_npm, runs=runs
         )
+        name = str(version)
     print(decision.reason)
     write_output(
         proceed=str(decision.proceed).lower(),
@@ -253,7 +267,11 @@ def gate() -> None:
     if version is None:
         raise ReleaseError("VERSION is not a version.")
     repository = os.environ["GITHUB_REPOSITORY"]
-    decision = decide_gate(version, int(os.environ["GITHUB_RUN_ID"]), active_runs(repository))
+    # The runs first, as in "check".
+    runs = active_runs(repository)
+    released = newest_release(github_get(f"repos/{repository}/releases"))
+    own_run = int(os.environ["GITHUB_RUN_ID"])
+    decision = decide_gate(version, own_run, runs=runs, released=released)
     for identifier in decision.cancel if decision.proceed else ():
         path = f"repos/{repository}/actions/runs/{identifier}"
         # Someone may have approved it since: never cancel a run that publishes.
@@ -266,7 +284,7 @@ def gate() -> None:
     write_output(proceed=str(decision.proceed).lower())
     if decision.proceed:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as file:
-            file.write(summary(version, os.environ["HASHES"]))
+            file.write(summary(version, os.environ["HASHES"], os.environ["OPERATIONS"]))
 
 
 def newest() -> None:

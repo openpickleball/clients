@@ -30,6 +30,10 @@ def release(tag: str, **changes: Any) -> dict[str, Any]:
     return {"tag_name": tag, "draft": False, "prerelease": False} | changes
 
 
+def other(identifier: int, status: str, version: Version | None, *, publishing: bool) -> Run:
+    return Run(identifier, status, version, publishing, waits=status == "waiting")
+
+
 def test_takes_the_highest_version_not_the_latest_one() -> None:
     listed = [release("v0.2.0"), release("v0.10.0"), release("v0.9.9")]
 
@@ -69,13 +73,13 @@ def test_stops_when_this_version_or_a_newer_one_is_out(released: Version) -> Non
 
 
 def test_stops_when_a_run_waits_for_the_same_version() -> None:
-    assert not check(runs=[Run(1, "waiting", V2, publishing=False)]).proceed
-    assert check(runs=[Run(1, "waiting", V1, publishing=False)]).proceed
-    assert check(runs=[Run(1, "in_progress", V2, publishing=False)]).proceed
+    assert not check(runs=[other(1, "waiting", V2, publishing=False)]).proceed
+    assert check(runs=[other(1, "waiting", V1, publishing=False)]).proceed
+    assert check(runs=[other(1, "in_progress", V2, publishing=False)]).proceed
 
 
 def test_stops_while_a_run_publishes() -> None:
-    publishing = Run(1, "in_progress", V2, publishing=True)
+    publishing = other(1, "in_progress", V2, publishing=True)
 
     assert not check(on_pypi=True, runs=[publishing]).proceed
 
@@ -87,51 +91,53 @@ def test_a_half_published_version_is_a_failure(has: dict[str, bool]) -> None:
 
 
 def test_the_gate_opens_when_no_other_run_is_in_the_way() -> None:
-    decision = decide_gate(V2, 10, [])
+    decision = decide_gate(V2, 10, released=None, runs=[])
 
     assert (decision.proceed, decision.cancel) == (True, ())
 
 
 @pytest.mark.parametrize(
-    "other",
+    "run",
     [
-        Run(1, "waiting", V2, publishing=False),
-        Run(99, "waiting", V2, publishing=False),
-        Run(1, "in_progress", V2, publishing=False),
-        Run(1, "in_progress", V1, publishing=True),
-        Run(99, "in_progress", None, publishing=True),
-        Run(99, "waiting", V3, publishing=False),
-        Run(99, "in_progress", V3, publishing=False),
+        other(1, "waiting", V2, publishing=False),
+        other(99, "waiting", V2, publishing=False),
+        other(1, "in_progress", V2, publishing=False),
+        other(1, "in_progress", V1, publishing=True),
+        other(99, "in_progress", None, publishing=True),
+        other(99, "waiting", V3, publishing=False),
+        other(99, "in_progress", V3, publishing=False),
     ],
 )
-def test_the_gate_stays_closed_for_another_run(other: Run) -> None:
-    decision = decide_gate(V2, 10, [other, Run(5, "waiting", V1, publishing=False)])
+def test_the_gate_stays_closed_for_another_run(run: Run) -> None:
+    decision = decide_gate(
+        V2, 10, released=V1, runs=[run, other(5, "waiting", V1, publishing=False)]
+    )
 
     assert (decision.proceed, decision.cancel) == (False, ())
 
 
 @pytest.mark.parametrize(
-    "other",
+    "run",
     [
         # It sees this run's packages and lower ID, and stops itself.
-        Run(99, "in_progress", V2, publishing=False),
+        other(99, "in_progress", V2, publishing=False),
         # Still building, or a dry run.
-        Run(1, "in_progress", None, publishing=False),
-        Run(1, "in_progress", V1, publishing=False),
+        other(1, "in_progress", None, publishing=False),
+        other(1, "in_progress", V1, publishing=False),
         # This run itself.
-        Run(10, "in_progress", V2, publishing=False),
+        other(10, "in_progress", V2, publishing=False),
     ],
 )
-def test_the_gate_opens_beside_a_run_that_is_not_in_the_way(other: Run) -> None:
-    decision = decide_gate(V2, 10, [other])
+def test_the_gate_opens_beside_a_run_that_is_not_in_the_way(run: Run) -> None:
+    decision = decide_gate(V2, 10, released=None, runs=[run])
 
     assert (decision.proceed, decision.cancel) == (True, ())
 
 
 def test_a_newer_version_cancels_the_older_ones_that_wait() -> None:
-    runs = [Run(1, "waiting", V1, publishing=False), Run(2, "waiting", None, publishing=False)]
+    runs = [other(1, "waiting", V1, publishing=False), other(2, "waiting", None, publishing=False)]
 
-    assert decide_gate(V2, 10, runs).cancel == (1,)
+    assert decide_gate(V2, 10, released=V1, runs=runs).cancel == (1,)
 
 
 @pytest.mark.parametrize(
@@ -140,6 +146,7 @@ def test_a_newer_version_cancels_the_older_ones_that_wait() -> None:
         (["client-packages-0.2.0"], [("publish", "waiting", None)], (V2, False)),
         (["client-packages-0.2.0"], [("publish", "in_progress", None)], (V2, True)),
         (["client-packages-0.2.0"], [("publish", "queued", None)], (V2, True)),
+        (["client-packages-0.2.0"], [("publish", "pending", None)], (V2, True)),
         (["client-packages-0.2.0"], [("publish", "completed", "success")], (V2, True)),
         (["client-packages-0.2.0"], [("publish", "completed", "failure")], (V2, False)),
         (["client-packages-0.2.0"], [("publish", "completed", "skipped")], (V2, False)),
@@ -164,23 +171,47 @@ def test_reads_what_a_run_holds(
 
     assert (run.identifier, run.status) == (7, "in_progress")
     assert (run.version, run.publishing) == expected
+    assert run.waits is ("waiting" in [status for _, status, _ in jobs])
 
 
-def answering(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
-    def urlopen(url: str, timeout: float) -> io.BytesIO:
+def answering(monkeypatch: pytest.MonkeyPatch, status: int, body: bytes = b"") -> None:
+    def urlopen(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        url = request.full_url
         assert url.startswith("https://")
+        assert "application/vnd.pypi.simple.v1+json" in str(request.get_header("Accept"))
         if status != 200:
             raise urllib.error.HTTPError(url, status, "", {}, None)  # type: ignore[arg-type]
-        return io.BytesIO(b"{}")
+        return io.BytesIO(body)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
 
 
-@pytest.mark.parametrize(("status", "has"), [(200, True), (404, False)])
-def test_asks_a_registry(monkeypatch: pytest.MonkeyPatch, status: int, has: bool) -> None:
-    answering(monkeypatch, status)
+@pytest.mark.parametrize(
+    ("body", "has"),
+    [
+        (b'{"versions": ["0.1.9", "0.2.0"]}', True),
+        (b'{"versions": ["0.1.9", "0.2.01"]}', False),
+        (b'{"versions": {"0.2.0": {}}}', True),
+        (b'{"versions": {}}', False),
+    ],
+)
+def test_asks_a_registry(monkeypatch: pytest.MonkeyPatch, body: bytes, has: bool) -> None:
+    answering(monkeypatch, 200, body)
 
-    assert registry_has("https://registry.example/x") is has
+    assert registry_has("https://registry.example/x", V2) is has
+
+
+def test_only_a_404_means_nothing_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    answering(monkeypatch, 404)
+
+    assert registry_has("https://registry.example/x", V2) is False
+
+
+def test_a_web_page_is_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    answering(monkeypatch, 200, b"<html>")
+
+    with pytest.raises(ReleaseError, match="not JSON"):
+        registry_has("https://registry.example/x", V2)
 
 
 @pytest.mark.parametrize("status", [301, 403, 429, 500, 503])
@@ -190,7 +221,7 @@ def test_any_other_registry_answer_is_a_failure(
     answering(monkeypatch, status)
 
     with pytest.raises(ReleaseError, match=str(status)):
-        registry_has("https://registry.example/x")
+        registry_has("https://registry.example/x", V2)
 
 
 class FakeGitHub:
@@ -212,9 +243,7 @@ class FakeGitHub:
     def add_run(self, identifier: int, status: str, version: str, branch: str = "main") -> None:
         base = "repos/openpickleball/clients/actions"
         run = {"id": identifier, "status": status, "head_branch": branch}
-        self.answers.setdefault(f"{base}/workflows/release.yml/runs?status={status}", []).append(
-            run
-        )
+        self.answers.setdefault(f"{base}/workflows/release.yml/runs", []).append(run)
         self.answers[f"{base}/runs/{identifier}"] = run
         self.answers[f"{base}/runs/{identifier}/artifacts"] = [
             {"name": f"client-packages-{version}"}
@@ -226,7 +255,7 @@ def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeGitHub:
     fake = FakeGitHub()
     monkeypatch.setattr(releases, "github_get", fake.get)
     monkeypatch.setattr(releases, "github_post", fake.post)
-    monkeypatch.setattr(releases, "registry_has", lambda url: False)
+    monkeypatch.setattr(releases, "registry_has", lambda url, version: False)
     for name, value in {
         "GITHUB_REPOSITORY": "openpickleball/clients",
         "GITHUB_REF": "refs/heads/main",
@@ -234,6 +263,7 @@ def github(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeGitHub:
         "GITHUB_OUTPUT": str(tmp_path / "output"),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
         "DRY_RUN": "false",
+        "OPERATIONS": "24 operations",
     }.items():
         monkeypatch.setenv(name, value)
     return fake
@@ -288,7 +318,7 @@ def test_check_ignores_runs_of_other_branches(github: FakeGitHub, tmp_path: Path
 def test_check_fails_for_a_half_published_version(
     github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(releases, "registry_has", lambda url: "pypi.org" in url)
+    monkeypatch.setattr(releases, "registry_has", lambda url, version: "pypi.org" in url)
 
     assert releases.main(["check"]) == 1
     assert "failed jobs" in capsys.readouterr().err
@@ -321,13 +351,14 @@ def test_gate_writes_what_the_approver_reads(
     assert releases.main(["gate"]) == 0
 
     text = (tmp_path / "summary").read_text()
-    assert text == summary(V2, "abc  npm/x.tgz\ndef  pypi/y.whl")
+    assert text == summary(V2, "abc  npm/x.tgz\ndef  pypi/y.whl", "24 operations")
     for part in (
         "0.2.0",
         "https://github.com/openpickleball/backend/releases/tag/v0.2.0",
         "https://github.com/openpickleball/backend/releases/download/v0.2.0/changelog.md",
         "abc  npm/x.tgz",
         "sandbox",
+        "24 operations",
     ):
         assert part in text
 

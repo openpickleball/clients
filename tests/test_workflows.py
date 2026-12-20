@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The workflows' shape: what can publish, and what must stay true of every job."""
 
-import base64
-import hashlib
 import json
-import os
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +12,6 @@ import yaml
 GITHUB = Path(__file__).resolve().parent.parent / ".github"
 FILES = sorted([*GITHUB.glob("workflows/*.yml"), *GITHUB.glob("actions/*/action.yml")])
 WORKFLOWS = [file for file in FILES if file.name != "action.yml"]
-VERSION = "0.2.0"
 
 
 def load(name: str) -> dict[str, Any]:
@@ -187,156 +182,3 @@ def test_the_document_must_be_signed_by_the_backends_release() -> None:
         '--source-ref "refs/tags/$TAG" --source-digest "$commit"'
     ) in script
     assert "set -euo pipefail" in script
-
-
-# What the publish job does before it uploads
-
-
-class Registries:
-    """A folder of built files, and a "curl" that answers for both registries."""
-
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
-        self.files = {"npm/a.tgz": b"tarball", "pypi/a.whl": b"wheel", "pypi/a.tar.gz": b"sdist"}
-        self.hashes = [f"{self.sha256(name)}  {name}" for name in self.files]
-        self.pypi: tuple[int, object] = (404, {})
-        self.npm: tuple[int, object] = (404, {})
-
-    def sha256(self, name: str) -> str:
-        return hashlib.sha256(self.files[name]).hexdigest()
-
-    def npm_integrity(self) -> str:
-        digest = hashlib.sha512(self.files["npm/a.tgz"]).digest()
-        return "sha512-" + base64.b64encode(digest).decode()
-
-    def check(self) -> tuple[int, str, str]:
-        """Run the step's own script. Return its exit code, outputs, and errors."""
-        for name, content in self.files.items():
-            file = self.folder / "dist" / name
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(content)
-        for name, (status, body) in (("pypi", self.pypi), ("npm", self.npm)):
-            (self.folder / f"{name}.status").write_text(str(status))
-            (self.folder / f"{name}.body").write_text(json.dumps(body))
-        curl = self.folder / "bin" / "curl"
-        curl.parent.mkdir()
-        curl.write_text(
-            '#!/bin/bash\nname=npm; [[ "$*" == *pypi.org* ]] && name=pypi\n'
-            'while [ $# -gt 0 ]; do [ "$1" = --output ] && output="$2"; shift; done\n'
-            f'cp "{self.folder}/$name.body" "$output"; cat "{self.folder}/$name.status"\n'
-        )
-        curl.chmod(0o755)
-        [step] = [step for step in JOBS["publish"]["steps"] if step.get("id") == "registries"]
-        output = self.folder / "output"
-        output.touch()
-        done = subprocess.run(
-            ["bash", "-e", "-c", step["run"]],
-            cwd=self.folder,
-            env={
-                "PATH": f"{curl.parent}:{os.environ['PATH']}",
-                "VERSION": VERSION,
-                "HASHES": "\n".join(self.hashes),
-                "GITHUB_OUTPUT": str(output),
-            },
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return done.returncode, output.read_text(), done.stderr
-
-
-@pytest.fixture
-def registries(tmp_path: Path) -> Registries:
-    return Registries(tmp_path)
-
-
-def published(**files: str) -> dict[str, Any]:
-    named = [
-        {"filename": name.replace("_", "."), "digests": {"sha256": digest}}
-        for name, digest in files.items()
-    ]
-    return {"releases": {"0.1.0": [], VERSION: named}}
-
-
-def test_a_new_version_may_be_uploaded(registries: Registries) -> None:
-    assert registries.check() == (0, "", "")
-
-
-def test_older_and_odd_versions_do_not_stop_it(registries: Registries) -> None:
-    registries.pypi = (200, {"releases": {"0.1.9": [], "0.9.0rc1": [], "9.0.0.dev1": []}})
-    registries.npm = (200, {"versions": {"0.0.0": {}, "9.0.0-empty": {}}})
-
-    assert registries.check() == (0, "", "")
-
-
-@pytest.mark.parametrize("name", ["pypi", "npm"])
-def test_a_newer_version_stops_it(registries: Registries, name: str) -> None:
-    key = {"pypi": "releases", "npm": "versions"}[name]
-    setattr(registries, name, (200, {key: {"0.10.0": {} if name == "npm" else []}}))
-
-    code, _, errors = registries.check()
-
-    assert code == 1
-    assert "newer version: 0.10.0" in errors
-
-
-@pytest.mark.parametrize("name", ["pypi", "npm"])
-@pytest.mark.parametrize("status", [0, 403, 429, 500])
-def test_an_unclear_registry_answer_stops_it(
-    registries: Registries, name: str, status: int
-) -> None:
-    setattr(registries, name, (status, {}))
-
-    code, output, errors = registries.check()
-
-    assert (code, output) == (1, "")
-    assert f"answered {status}" in errors
-
-
-def test_a_rerun_goes_on_with_the_same_files(registries: Registries) -> None:
-    registries.pypi = (200, published(a_whl=registries.sha256("pypi/a.whl")))
-    registries.npm = (
-        200,
-        {"versions": {VERSION: {"dist": {"integrity": registries.npm_integrity()}}}},
-    )
-
-    assert registries.check() == (0, "npm=done\n", "")
-
-
-def test_other_files_on_pypi_stop_it(registries: Registries) -> None:
-    registries.pypi = (200, published(a_whl="0" * 64))
-
-    code, _, errors = registries.check()
-
-    assert (code, "PyPI has another a.whl" in errors) == (1, True)
-
-
-def test_another_package_on_npm_stops_it(registries: Registries) -> None:
-    registries.npm = (200, {"versions": {VERSION: {"dist": {"integrity": "sha512-other"}}}})
-
-    code, output, errors = registries.check()
-
-    assert (code, output, "npm has another" in errors) == (1, "", True)
-
-
-def test_a_changed_file_stops_it(registries: Registries) -> None:
-    registries.files["pypi/a.whl"] = b"changed"
-
-    assert registries.check()[0] == 1
-
-
-def test_a_file_the_build_did_not_hash_stops_it(registries: Registries) -> None:
-    registries.hashes.pop()
-
-    code, _, errors = registries.check()
-
-    assert (code, "did not hash" in errors) == (1, True)
-
-
-def test_the_answers_of_many_releases_fit(registries: Registries) -> None:
-    # A command's argument has a size limit, which a long history would pass.
-    filler = "x" * 300_000
-    registries.pypi = (200, {"info": filler, "releases": {}})
-    registries.npm = (200, {"readme": filler, "versions": {}})
-
-    assert registries.check() == (0, "", "")

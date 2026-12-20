@@ -91,7 +91,9 @@ def generate_python(prepared: Path, project: Path) -> None:
 def generate_typescript(prepared: Path, project: Path) -> None:
     """Write the generated types into the TypeScript project."""
     tool = project / "node_modules/.bin/openapi-typescript"
-    run([str(tool), str(prepared), "--output", str(GENERATED_TYPESCRIPT)], cwd=project)
+    command = [str(tool), str(prepared), "--output", str(GENERATED_TYPESCRIPT)]
+    # Otherwise a request type demands every field that has a default.
+    run([*command, "--default-non-nullable", "false"], cwd=project)
 
 
 def build_python(project: Path, version: str, output: Path) -> None:

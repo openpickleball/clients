@@ -114,3 +114,33 @@ test("callers that share a refused connection each get their own error", async (
   }
   assert.equal(first.cause, second.cause);
 });
+
+for (const lifetime of [`1${"0".repeat(400)}`, "1e400", '"soon"', "true"]) {
+  test(`does not read a token that lasts ${lifetime.slice(0, 8)}`, async (context) => {
+    const fake = await startFakeOpen(context);
+    fake.tokenAnswers = [{ body: `{"access_token":"made-up-private","expires_in":${lifetime}}` }];
+    const client = createOpenClient({ ...own, baseUrl: fake.baseUrl });
+
+    const error = await failureOf(client.GET(PATH, { params }));
+
+    assert.ok(error instanceof OpenError);
+    assert.deepEqual([error.status, error.code], [200, undefined]);
+  });
+}
+
+test("passes the caller's own reason for a cancel through", async (context) => {
+  const fake = await startFakeOpen(context);
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 600));
+  fake.apiAnswers = [{ before: pause }, { before: pause }];
+  const client = createOpenClient({ accessToken: "player-token", baseUrl: fake.baseUrl });
+  const parser = Object.assign(new Error("made-up"), { name: "HTTPParserError" });
+  const withData = Object.assign(new Error("made-up"), { data: "made-up" });
+
+  for (const cause of [parser, withData]) {
+    const reason = new Error("The player left.", { cause });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(reason), 100);
+
+    assert.equal(await failureOf(client.GET(PATH, { params, signal: controller.signal })), reason);
+  }
+});

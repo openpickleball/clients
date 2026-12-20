@@ -9,6 +9,7 @@ import pytest
 
 from calls import Read, open_client, player_client
 from fake_server import Answer, FakeOpen
+from openpickleball_client import OpenError
 from tracebacks import chain, own_frames
 
 PRIVATE = "made-up-private"
@@ -74,3 +75,20 @@ def test_a_broken_answer_keeps_the_callers_error(fake_open: FakeOpen, read: Read
 
     # Both ways: the event loop of asyncio.run starts inside the handler.
     assert chain(raised.value) == [raised.value, handled]
+
+
+@pytest.mark.parametrize(
+    "lifetime", ["1" + "0" * 400, "1e400", "NaN", "Infinity", '"soon"', "true"]
+)
+def test_a_token_with_an_unusable_lifetime_is_not_read(
+    fake_open: FakeOpen, read: Read, lifetime: str
+) -> None:
+    body = f'{{"access_token":"{PRIVATE}","expires_in":{lifetime}}}'
+    fake_open.token_answers = [Answer(200, body.encode())]
+
+    with pytest.raises(OpenError) as raised:
+        read(open_client(fake_open))
+
+    assert (raised.value.status, raised.value.code) == (200, None)
+    assert chain(raised.value) == [raised.value]
+    assert PRIVATE not in everything_saved(raised.value)

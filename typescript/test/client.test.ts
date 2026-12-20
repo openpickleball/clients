@@ -233,8 +233,8 @@ for (const [expiresIn, later, requests] of [
   });
 }
 
-test("keeps a token with no readable lifetime", async (context) => {
-  for (const expiresIn of [null, "soon", true]) {
+test("keeps a token that names no lifetime", async (context) => {
+  for (const expiresIn of [null, undefined]) {
     const fake = await startFakeOpen(context);
     fake.expiresIn = expiresIn;
     const client = openClient(fake);

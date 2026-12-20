@@ -176,9 +176,11 @@ def test_replaces_a_one_hour_token_a_minute_early(
     assert len(fake_open.token_requests) == requests
 
 
-@pytest.mark.parametrize("expires_in", [None, "soon", True])
-def test_keeps_a_token_with_no_readable_lifetime(fake_open: FakeOpen, expires_in: Any) -> None:
-    fake_open.expires_in = expires_in
+@pytest.mark.parametrize("lifetime", [{}, {"expires_in": None}])
+def test_keeps_a_token_that_names_no_lifetime(
+    fake_open: FakeOpen, lifetime: dict[str, None]
+) -> None:
+    fake_open.token_answers = [Answer(200, {"access_token": "made-up-token"} | lifetime)]
     with open_client(fake_open) as client:
         get_partner_player_ratings.sync(CODE, client=client)
         get_partner_player_ratings.sync(CODE, client=client)

@@ -6,17 +6,17 @@ import ipaddress
 import math
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import AsyncGenerator, Iterable
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Self
-from weakref import WeakKeyDictionary
 
 import httpx2
 
 from . import _tokens
 from ._errors import OpenError, OpenRateLimitError, error_from
-from ._tokens import Credentials, Token, TokenStore, is_sendable
+from ._secrets import Secret, basic_secret, token_secret
+from ._tokens import Credentials, Token, TokenStore
 from ._version import __version__
 
 DEFAULT_BASE_URL = "https://api.openpb.org"
@@ -53,9 +53,24 @@ class OpenClient:
         max_wait_seconds: float = 60.0,
         timeout_seconds: float = 30.0,
     ) -> None:
-        self._credentials = _credentials(client_id, client_secret, scopes, access_token)
-        self._access_token = access_token
-        self._base_url = _checked_base_url(base_url)
+        # Wrapped and dropped before anything below can raise: this frame's
+        # locals would be in the traceback. A base URL can hold a password.
+        given_secret, given_token = client_secret is not None, access_token is not None
+        basic = basic_secret(client_id, client_secret)
+        self._access_token = token_secret(access_token)
+        url = Secret(base_url) if isinstance(base_url, str) else None
+        del client_secret, access_token, base_url
+        if given_token:
+            if client_id is not None or given_secret or scopes is not None:
+                raise ValueError("Give access_token, or a client ID, secret, and scopes, not both.")
+            if self._access_token is None:
+                raise ValueError("access_token is empty or holds something no header can carry.")
+            self._credentials = None
+        else:
+            if not client_id or not given_secret:
+                raise ValueError("Give client_id, client_secret, and scopes, or access_token.")
+            self._credentials = _credentials(basic, scopes)
+        self._base_url = _checked_base_url(url)
         if not max_wait_seconds >= 0:
             raise ValueError("max_wait_seconds must be 0 or more.")
         if not (timeout_seconds > 0 and math.isfinite(timeout_seconds)):
@@ -66,9 +81,7 @@ class OpenClient:
         self._lock = threading.Lock()
         self._http: httpx2.Client | None = None
         # An async connection belongs to the event loop that opened it.
-        self._async_http: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx2.AsyncClient] = (
-            WeakKeyDictionary()
-        )
+        self._async_http: dict[asyncio.AbstractEventLoop, _OpenHttp] = {}
 
     def __repr__(self) -> str:
         return f"OpenClient(base_url={str(self._base_url)!r})"
@@ -83,9 +96,9 @@ class OpenClient:
     async def aclose(self) -> None:
         """Close the connections this event loop's async calls opened."""
         with self._lock:
-            http = self._async_http.pop(asyncio.get_running_loop(), None)
-        if http:
-            await http.aclose()
+            opened = self._async_http.pop(asyncio.get_running_loop(), None)
+        if opened:
+            await opened.keeper.aclose()
 
     def __enter__(self) -> Self:
         return self
@@ -144,58 +157,42 @@ class OpenClient:
             attempts.rejected, lambda: self._ask_for_token(http)
         )
         attempts.sent_with = token
-        built = self._built(http, request, token)
-        try:
-            response = http.send(built)
-        finally:
-            _forget_credentials(built)
-        return _checked(response)
+        return _checked(_send(http, self._built(http, request, token)))
 
     async def _send_once_async(
         self, request: dict[str, Any], attempts: "_Attempts"
     ) -> httpx2.Response:
-        http = self._async_client()
+        http = await self._async_client()
         attempts.sent_with = None
         token = self._access_token or await self._tokens.get_async(
             attempts.rejected, lambda: self._ask_for_token_async(http)
         )
         attempts.sent_with = token
-        built = self._built(http, request, token)
-        try:
-            response = await http.send(built)
-        finally:
-            _forget_credentials(built)
-        return _checked(response)
+        return _checked(await _send_async(http, self._built(http, request, token)))
 
     def _ask_for_token(self, http: httpx2.Client) -> Token:
         request, asked_at = self._token_request(http), _tokens.now()
-        try:
-            response = http.send(request)
-        finally:
-            _forget_credentials(request)
-        return Token.from_response(response, asked_at)
+        return Token.from_response(_send(http, request), asked_at)
 
     async def _ask_for_token_async(self, http: httpx2.AsyncClient) -> Token:
         request, asked_at = self._token_request(http), _tokens.now()
-        try:
-            response = await http.send(request)
-        finally:
-            _forget_credentials(request)
-        return Token.from_response(response, asked_at)
+        return Token.from_response(await _send_async(http, request), asked_at)
 
     def _token_request(self, http: httpx2.Client | httpx2.AsyncClient) -> httpx2.Request:
         if self._credentials is None:
             raise RuntimeError("A player's access token is never replaced.")
-        headers, form = self._credentials.token_request()
-        return http.build_request("POST", "/oauth/token/", headers=headers, data=form)
+        form = self._credentials.form()
+        request = http.build_request("POST", "/oauth/token/", data=form)
+        request.headers["Authorization"] = f"Basic {self._credentials.basic.reveal()}"
+        return request
 
     def _built(
-        self, http: httpx2.Client | httpx2.AsyncClient, request: dict[str, Any], token: str
+        self, http: httpx2.Client | httpx2.AsyncClient, request: dict[str, Any], token: Secret
     ) -> httpx2.Request:
         built = http.build_request(**request)
         if _origin(built.url) != _origin(self._base_url):
             raise ValueError("A request must stay on the base URL's origin.")
-        built.headers["Authorization"] = f"Bearer {token}"
+        built.headers["Authorization"] = f"Bearer {token.reveal()}"
         return built
 
     def _sync_client(self) -> httpx2.Client:
@@ -204,13 +201,35 @@ class OpenClient:
                 self._http = httpx2.Client(**self._http_options())
             return self._http
 
-    def _async_client(self) -> httpx2.AsyncClient:
+    async def _async_client(self) -> httpx2.AsyncClient:
         loop = asyncio.get_running_loop()
-        with self._lock:
-            http = self._async_http.get(loop)
-            if http is None:
-                http = self._async_http[loop] = httpx2.AsyncClient(**self._http_options())
-            return http
+        opened = self._async_http.get(loop)
+        if opened is None:
+            keeper = self._keep_open(loop)
+            http = await anext(keeper)
+            with self._lock:
+                # Open connections hold their loop, so let go of the closed ones.
+                for other in [other for other in self._async_http if other.is_closed()]:
+                    del self._async_http[other]
+                opened = self._async_http[loop] = _OpenHttp(http, keeper)
+        return opened.http
+
+    async def _keep_open(
+        self, loop: asyncio.AbstractEventLoop
+    ) -> AsyncGenerator[httpx2.AsyncClient]:
+        """Hold one loop's connections until aclose(), or until the loop ends.
+
+        asyncio.run closes every generator the loop still has, and so these
+        connections too when nobody closed the client. Nothing here waits
+        before the yield, so two tasks cannot both open one.
+        """
+        http = httpx2.AsyncClient(**self._http_options())
+        try:
+            yield http
+        finally:
+            with self._lock:
+                self._async_http.pop(loop, None)
+            await http.aclose()
 
     def _http_options(self) -> dict[str, Any]:
         return {
@@ -219,7 +238,18 @@ class OpenClient:
             "timeout": self._timeout,
             # A redirect could take the secret or the token somewhere else.
             "follow_redirects": False,
+            # Plain http is for this machine only, where a proxy from the
+            # environment would read the secret.
+            "trust_env": self._base_url.scheme == "https",
         }
+
+
+@dataclass(frozen=True)
+class _OpenHttp:
+    """An event loop's connections, and the generator that closes them."""
+
+    http: httpx2.AsyncClient
+    keeper: AsyncGenerator[httpx2.AsyncClient]
 
 
 @dataclass
@@ -229,8 +259,8 @@ class _Attempts:
     max_wait: float
     can_renew: bool
     waited: bool = False
-    rejected: str | None = None
-    sent_with: str | None = None
+    rejected: Secret | None = None
+    sent_with: Secret | None = None
 
     def wait_after(self, error: OpenError) -> float | None:
         """Seconds to wait before the request is sent again, or None to give up."""
@@ -252,49 +282,84 @@ def _checked(response: httpx2.Response) -> httpx2.Response:
     return response
 
 
+def _send(http: httpx2.Client, request: httpx2.Request) -> httpx2.Response:
+    try:
+        return http.send(request)
+    except BaseException as error:
+        _forget_frames(error)
+        raise
+    finally:
+        _forget_credentials(request)
+
+
+async def _send_async(http: httpx2.AsyncClient, request: httpx2.Request) -> httpx2.Response:
+    try:
+        return await http.send(request)
+    except BaseException as error:
+        _forget_frames(error)
+        raise
+    finally:
+        _forget_credentials(request)
+
+
 def _forget_credentials(request: httpx2.Request) -> None:
     """The HTTP library's errors carry the request, so take the secret off it."""
     request.headers.pop("Authorization", None)
+
+
+def _forget_frames(error: BaseException) -> None:
+    """Drop the HTTP library's frames: their locals hold the bytes it was writing.
+
+    The errors and their messages stay, so the reason is not lost. An error can
+    be behind itself, so each one is done once.
+    """
+    seen: set[int] = set()
+    waiting: list[BaseException | None] = [error]
+    while waiting:
+        current = waiting.pop()
+        if current is not None and id(current) not in seen:
+            seen.add(id(current))
+            current.__traceback__ = None
+            waiting += [current.__cause__, current.__context__]
 
 
 def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
     return url.scheme, url.host, url.port
 
 
-def _credentials(
-    client_id: str | None,
-    client_secret: str | None,
-    scopes: Iterable[str] | None,
-    access_token: str | None,
-) -> Credentials | None:
-    if access_token is not None:
-        if client_id is not None or client_secret is not None or scopes is not None:
-            raise ValueError("Give access_token, or a client ID, secret, and scopes, not both.")
-        if not is_sendable(access_token):
-            raise ValueError("access_token is empty or holds a space, a line break, or other text.")
-        return None
-    if not client_id or not client_secret:
-        raise ValueError("Give client_id, client_secret, and scopes, or access_token.")
+def _credentials(basic: Secret | None, scopes: Iterable[str] | None) -> Credentials:
+    if basic is None:
+        raise ValueError(
+            "client_id and client_secret must be text that can be sent, and not empty."
+        )
     if isinstance(scopes, str):
         raise ValueError('scopes must be a list, such as ["ratings:read"].')  # noqa: TRY004
     named = tuple(scopes or ())
     if not named:
         raise ValueError("Name at least one scope: OPEN has no default scopes.")
-    return Credentials(client_id, client_secret, named)
+    return Credentials(basic, named)
 
 
-def _checked_base_url(base_url: str) -> httpx2.URL:
+def _checked_base_url(base_url: Secret | None) -> httpx2.URL:
     # No message repeats the URL, which could hold a password.
-    try:
-        url = httpx2.URL(base_url.rstrip("/"))
-    except httpx2.InvalidURL:
-        raise ValueError("base_url is not a URL.") from None
+    url = _parsed_url(base_url) if base_url else None
+    if url is None:
+        raise ValueError("base_url is not a URL.")
     if url.userinfo or url.query or url.fragment:
+        # Its repr hides a password, but not a user name or a query.
+        del url
         raise ValueError("base_url must have no user name, password, query, or fragment.")
     secure = url.scheme == "https" or (url.scheme == "http" and _is_this_machine(url.host))
     if not secure or not url.host:
         raise ValueError("base_url must start with https://, except on this machine.")
     return url
+
+
+def _parsed_url(base_url: Secret) -> httpx2.URL | None:
+    try:
+        return httpx2.URL(base_url.reveal().rstrip("/"))
+    except httpx2.InvalidURL:
+        return None
 
 
 def _is_this_machine(host: str) -> bool:

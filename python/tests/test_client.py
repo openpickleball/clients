@@ -21,6 +21,7 @@ import openpickleball_client
 from calls import CODE, Read, open_client, player_client
 from fake_server import RATINGS, SECRET, Answer, FakeOpen, refusal
 from openpickleball_client import OpenClient, OpenError, OpenRateLimitError
+from openpickleball_client._secrets import Secret
 from openpickleball_client._tokens import Token, TokenStore
 from openpickleball_client.api.partner import (
     get_partner_player_ratings,
@@ -43,6 +44,7 @@ from openpickleball_client.models import (
         {},
         {"client_id": "a", "client_secret": "b"},
         {"client_id": "a", "scopes": ["ratings:read"]},
+        {"client_id": "a", "client_secret": "", "scopes": ["ratings:read"]},
         {"client_id": "a", "client_secret": "b", "scopes": []},
         {"client_id": "a", "client_secret": "b", "scopes": "ratings:read"},
         {"client_id": "", "client_secret": "b", "scopes": ["ratings:read"]},
@@ -272,9 +274,9 @@ def test_an_interrupted_thread_does_not_take_the_token_from_others() -> None:
     with ThreadPoolExecutor(2) as pool:
         first = pool.submit(store.get, None, interrupted)
         asking.wait()
-        second = pool.submit(store.get, None, lambda: Token("mine", None))
+        second = pool.submit(store.get, None, lambda: Token(Secret("mine"), None))
 
-        assert second.result() == "mine"
+        assert second.result().reveal() == "mine"
         assert isinstance(first.exception(), KeyboardInterrupt)
 
 

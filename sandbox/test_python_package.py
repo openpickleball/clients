@@ -76,7 +76,7 @@ def revoke(token: str) -> None:
 def current_token(client: OpenClient) -> str:
     token = client._tokens._token
     assert token
-    return token.value
+    return token.value.reveal()
 
 
 @normal

@@ -19,6 +19,11 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
         exclude-patterns: [openapi-typescript, openapi-fetch]
+    # openapi-typescript needs TypeScript 5, so a major update cannot install
+    # until a generator release supports it.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directories: [/, /.github/actions/document, /.github/actions/uv]
     schedule:

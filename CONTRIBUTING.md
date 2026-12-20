@@ -7,6 +7,7 @@ This guide adds to the [organization contributing guide](https://github.com/open
 | Path | What it holds |
 | --- | --- |
 | `tools/prepare.py` | Cuts the released document down to the partner operations, for both generators. |
+| `tools/operations.txt` | The partner operations the clients are known to have. The build fails when one is missing. |
 | `tools/build.py` | Generates the code and builds both packages. |
 | `tools/releases.py` | Decides which backend release becomes a client release. |
 | `python/`, `typescript/` | The two packages: the hand-written layer, its tests, and the package's README. |
@@ -18,7 +19,7 @@ Generated code is never committed. `.gitignore` names the places it goes.
 
 ## Set up
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Node 24, Docker, and [gh](https://cli.github.com/) 2.49 or newer.
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Node 24, Docker, and [gh](https://cli.github.com/) 2.68 or newer. `required-version` in `pyproject.toml` names uv's exact version, for you and for the workflows: `uv self update <version>` installs it.
 
 Download the newest backend release's document and check who signed it:
 
@@ -69,8 +70,9 @@ uv run python -m sandbox.run test --commit <the release's full commit SHA>
 ## Rules
 
 - **Both languages do the same.** A change to one hand-written layer comes with the same change, and the same tests, in the other.
-- **No secrets shown.** No error, log line, or printed object may hold a client secret or a token. The tests look for them.
+- **No secrets shown.** No error, log line, or printed object may hold a client secret or a token, and no local variable of a Python frame that can raise: error trackers save those. Wrap one in `Secret` where it enters. The tests look for them.
 - **Little is sent again.** One new token after a 401, and one wait after a 429, for each call. Nothing after a timeout or a server error: the platform decides.
+- **Every build tool is locked.** A package that has to be built, not only downloaded, needs tools that no lock file names. The workflows forbid it (`UV_NO_BUILD`). Only the lint job builds one, actionlint, with tools from `uv.lock`.
 - **The generated code is never edited.** Change the preparation step or a template.
 - **No real data.** Every credential, player, and match in this repository is made up. Never test against production.
 - **No copied backend code.** The backend is AGPL-3.0 and this repository is Apache-2.0.
@@ -89,14 +91,18 @@ uv run python -m sandbox.run test --commit <the release's full commit SHA>
 
 A change the partners would see needs the same care as a change to the API: the public names of the hand-written layer follow the backend's [versioning promise](https://partner.openpb.org/versioning/).
 
+## When the backend removes an operation
+
+A new operation needs no change here. A removed or renamed one stops the build, since a fault in `tools/prepare.py` would look the same. Check the backend's changelog, then change `tools/operations.txt` in a pull request.
+
 ## Releases
 
 A client release has the version of the backend release it is built from. Nobody picks a number, and nobody publishes from their own computer. `release.yml` looks for a new backend release once a day:
 
 1. `check` takes the backend's highest release. It stops when that version, or a newer one, is already released here, or when a run already waits for approval of it.
 2. `packages` checks the document's attestation, builds both packages, and tests them on the sandbox.
-3. `gate` makes sure only one run asks for approval. It cancels a run that waits with an older version. Its summary shows the approver the version, the files' hashes, and the changes to the partner contract.
-4. `publish` waits for a reviewer of the `release` environment. It then uploads the tested files to PyPI and npm.
+3. `gate` makes sure only one run asks for approval. It stops when the version was released since step 1, and cancels a run that waits with an older version. Its summary shows the approver the version, the files' hashes, the number of operations with any new ones, and the changes to the partner contract.
+4. `publish` waits for a reviewer of the `release` environment. It then checks both registries, and uploads the tested files to PyPI and npm. One run does this at a time.
 5. `release` makes the tag and the GitHub release here, which marks the version as done.
 
 To release without waiting a day, start the workflow by hand from `main`. Check `dry_run` to stop after step 2: nothing is published, and nobody is asked. A run from another branch stops there too.
@@ -105,9 +111,9 @@ To release without waiting a day, start the workflow by hand from `main`. Check 
 
 ### When a release goes wrong
 
-- **You reject a run.** Nothing is published. The next daily run asks again. To stop it for good, fix the problem in a new backend release.
-- **Only one registry has the version.** Rerun the failed jobs of that same run ("Re-run failed jobs"). It uses the same files, and skips what is already out. Do it within 14 days: after that, PyPI takes no more files for a version. A new run never finishes another run's version. `check` fails and says so.
-- **Both registries have it, but `release` failed.** Rerun the failed jobs. GitHub can refuse to let a workflow tag a commit when the workflow files on `main` have changed since the run started. The owner then makes the release by hand, from the run's commit, with the files in the run's artifact: `gh release create v<version> --target <the run's commit> --title "Clients <version>" <files>`. Until that is done, every new run of that version fails.
+- **You reject a run, or it is cancelled.** Nothing is published. The next daily run asks again, or start a new one by hand. Never rerun this one: its files may be old by then, and "Re-run failed jobs" skips `gate`. To stop it for good, fix the problem in a new backend release.
+- **Only one registry has the version.** Rerun the failed jobs of that same run ("Re-run failed jobs"). It uses the same files, and skips what is already out. Never choose "Re-run all jobs" here: it would build other files. Do it within 14 days: after that, PyPI takes no more files for a version. A new run never finishes another run's version. `check` fails and says so.
+- **Both registries have it, but `release` failed.** Rerun the failed jobs. If the tag already points at another commit, `release` stops: find out who made the tag first. GitHub can also refuse to let a workflow tag a commit when the workflow files on `main` have changed since the run started. The owner then makes the release by hand, from the run's commit, with the files in the run's artifact: `gh release create v<version> --target <the run's commit> --title "Clients <version>" <files>`. Until that is done, every new run of that version fails.
 - **A backend release has no signed document.** The run fails, and nothing is published. The next backend release goes out as usual.
 - **A published version is bad.** Yank it on PyPI and deprecate it on npm. Never replace it. The fix goes out with the next backend release.
 - **The daily run stopped.** GitHub turns off a scheduled workflow after 60 days with no activity in the repository. Turn it on again under Actions.

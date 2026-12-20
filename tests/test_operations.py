@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A partner operation that gets lost stops the build, and a new one is shown."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tools.build import BuildError, write_prepared
+
+ROOT = Path(__file__).resolve().parent.parent
+# The release's own document, which the checks need for the generated code too.
+REAL = ROOT / "openapi.json"
+
+
+def real() -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(REAL.read_text("utf-8"))
+    return loaded
+
+
+def partner_operations(document: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        operation
+        for item in document["paths"].values()
+        for operation in item.values()
+        if isinstance(operation, dict)
+        and any("PartnerAuth" in one for one in operation.get("security", []))
+    ]
+
+
+def written(tmp_path: Path, document: dict[str, Any]) -> Path:
+    file = tmp_path / "document.json"
+    file.write_text(json.dumps(document), encoding="utf-8")
+    return file
+
+
+def described(file: Path) -> str:
+    command = [sys.executable, "-m", "tools.operations", str(file)]
+    done = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)
+    return done.stdout
+
+
+def test_the_real_document_has_every_known_operation(tmp_path: Path) -> None:
+    write_prepared(REAL, tmp_path / "prepared.json")
+
+    kept = partner_operations(json.loads((tmp_path / "prepared.json").read_text("utf-8")))
+    assert {one["operationId"] for one in kept} == {
+        one["operationId"] for one in partner_operations(real())
+    }
+    assert described(REAL).startswith(f"{len(kept)} operations")
+
+
+def test_a_lost_operation_stops_the_build(tmp_path: Path) -> None:
+    document = real()
+    lost = partner_operations(document)[0]
+    lost["security"] = [{"SessionAuth": []}]
+
+    with pytest.raises(BuildError, match=lost["operationId"]):
+        write_prepared(written(tmp_path, document), tmp_path / "prepared.json")
+
+
+def test_a_new_operation_needs_no_edit_and_is_named(tmp_path: Path) -> None:
+    document = real()
+    first = partner_operations(document)[0]
+    document["paths"]["/made-up"] = {"get": first | {"operationId": "made_up_operation"}}
+    file = written(tmp_path, document)
+
+    write_prepared(file, tmp_path / "prepared.json")
+
+    assert "new: made_up_operation" in described(file)

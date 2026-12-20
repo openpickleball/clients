@@ -29,7 +29,10 @@ const throttled = { skip: !lowLimits && "needs the low limits" };
 
 const all = ["ratings:read", "matches:read", "matches:write"];
 
-function openClient(scopes = all, changes: { clientSecret?: string; maxWaitSeconds?: number } = {}) {
+function openClient(
+  scopes = all,
+  changes: { clientSecret?: string; maxWaitSeconds?: number } = {},
+) {
   return createOpenClient({ clientId, clientSecret, scopes, baseUrl, ...changes });
 }
 
@@ -186,9 +189,28 @@ test("404 for an unknown code", normal, async () => {
   assert.deepEqual([error.status, error.code], [404, "not_found"]);
 });
 
+/**
+ * OPEN answers 413 and hangs up before it has read the body. Node's fetch can
+ * then report the body it could not finish sending in place of the answer.
+ */
+async function answered(call: () => Promise<unknown>, tries = 10): Promise<unknown> {
+  try {
+    return await call();
+  } catch (error) {
+    const cause = error instanceof TypeError ? error.cause : undefined;
+    const hungUp = cause instanceof Error && "code" in cause && cause.code === "EPIPE";
+    if (!hungUp || tries === 1) {
+      throw error;
+    }
+    return answered(call, tries - 1);
+  }
+}
+
 test("413 for a body that is too large", normal, async () => {
   const body = match("typescript-too-large", { location: "x".repeat(3_000_000) });
-  const error = await refused(openClient().POST("/api/v1/partner/matches", { body }));
+  const error = await refused(
+    answered(() => openClient().POST("/api/v1/partner/matches", { body })),
+  );
 
   assert.deepEqual([error.status, error.code], [413, "too_large"]);
 });

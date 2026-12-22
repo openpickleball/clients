@@ -20,7 +20,7 @@ Both do the same:
 
 ## Versions
 
-A client has the same version as the OPEN API release it was built from. The packages are first published after the project's owner sets up both registries. Until then, build them from this repository ([CONTRIBUTING.md](CONTRIBUTING.md)).
+A client has the same version as the OPEN API release it was built from. Both packages are published, on [PyPI](https://pypi.org/project/openpickleball-client/) and [npm](https://www.npmjs.com/package/@openpickleball/client). To build them yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Try them without an account in the [partner sandbox](https://partner.openpb.org/guides/sandbox/), which runs on your own machine with made-up data.
 

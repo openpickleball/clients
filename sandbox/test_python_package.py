@@ -61,7 +61,8 @@ def match(external_id: str, **changes: Any) -> MatchSubmissionIn:
         match_type=MatchSubmissionInMatchTypeType0.LEAGUE,
         team_a=[PlayerRefIn(code=PLAYER)],
         team_b=[PlayerRefIn(code=OPPONENT)],
-        games=[GameScoreIn(team_a=11, team_b=7)],
+        # Not the README's score: with the same date it would be the same match.
+        games=[GameScoreIn(team_a=11, team_b=5)],
     )
     for name, value in changes.items():
         setattr(body, name, value)

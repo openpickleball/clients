@@ -64,7 +64,8 @@ function match(
     match_type: "league",
     team_a: [{ code: player }],
     team_b: [{ code: opponent }],
-    games: [{ team_a: 11, team_b: 7 }],
+    // Not the README's score: with the same date it would be the same match.
+    games: [{ team_a: 11, team_b: 5 }],
     ...changes,
   };
 }

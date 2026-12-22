@@ -16,8 +16,8 @@ concurrency:
   group: pull-request-${{ github.ref }}
   cancel-in-progress: true
 
-# The status check is "pull-request / check", meant to be required on
-# main, so a change that renames this job must also update the ruleset.
+# The status check is "pull-request / check", required on main, so a
+# change that renames this job must also update the ruleset.
 jobs:
   pull-request:
     uses: openpickleball/.github/.github/workflows/pull-request.yml@0403a366e77c3079885e224a0250a2336cf1098a # v1.0.0

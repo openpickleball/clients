@@ -109,7 +109,7 @@ A client release has the version of the backend release it is built from. Nobody
 
 To release without waiting a day, start the workflow by hand from `main`. Check `dry_run` to stop after step 2: nothing is published, and nobody is asked. A run from another branch stops there too.
 
-**Before the first release,** the owner sets up the `release` environment, the two trusted publishers, and npm's first, empty version, as the backend's [runbook](https://github.com/openpickleball/backend/blob/main/docs/runbooks/partner-client-publishing-setup.md) says. Until then, `publish` fails.
+**The registries are set up.** The owner did it for the first release, 0.2.0: the `release` environment, and a trusted publisher on PyPI and on npm. The backend's [runbook](https://github.com/openpickleball/backend/blob/main/docs/runbooks/partner-client-publishing-setup.md) lists every setting, in case a publisher has to be added again.
 
 ### When a release goes wrong
 
@@ -120,4 +120,4 @@ To release without waiting a day, start the workflow by hand from `main`. Check 
 - **A published version is bad.** Yank it on PyPI and deprecate it on npm. Never replace it. The fix goes out with the next backend release.
 - **The daily run stopped.** GitHub turns off a scheduled workflow after 60 days with no activity in the repository. Turn it on again under Actions.
 
-The jobs of `ci.yml`, `sign-off`, and `pull-request / check` are meant to be required on `main`. A change that renames one must also update the ruleset.
+The jobs of `ci.yml`, `sign-off`, and `pull-request / check` are required on `main`. A change that renames one must also update the ruleset.

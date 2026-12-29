@@ -99,7 +99,7 @@ A new operation needs no change here. A removed or renamed one stops the build, 
 
 ## Releases
 
-A client release has the version of the backend release it is built from. Nobody picks a number, and nobody publishes from their own computer. `release.yml` looks for a new backend release once a day:
+A client release has the version of the backend release it is built from. Nobody picks a number, and nobody publishes from their own computer. A maintainer starts `release.yml` by hand with each backend release, as ["Follow a backend release"](#follow-a-backend-release) says. It also runs once a day, in case nobody did. Each run has five steps:
 
 1. `check` takes the backend's highest release. It stops when that version, or a newer one, is already released here, or when a run already waits for approval of it.
 2. `packages` checks the document's attestation, builds both packages, and tests them on the sandbox.
@@ -107,9 +107,30 @@ A client release has the version of the backend release it is built from. Nobody
 4. `publish` waits for a reviewer of the `release` environment. It then checks both registries, and uploads the tested files to PyPI and npm. One run does this at a time.
 5. `release` makes the tag and the GitHub release here, which marks the version as done.
 
-To release without waiting a day, start the workflow by hand from `main`. Check `dry_run` to stop after step 2: nothing is published, and nobody is asked. A run from another branch stops there too.
+Start the workflow from `main`. Check `dry_run` to stop after step 2: nothing is published, and nobody is asked. A run from another branch stops there too.
 
 **The registries are set up.** The owner did it for the first release, 0.2.0: the `release` environment, and a trusted publisher on PyPI and on npm. The backend's [runbook](https://github.com/openpickleball/backend/blob/main/docs/runbooks/partner-client-publishing-setup.md) lists every setting, in case a publisher has to be added again.
+
+### Follow a backend release
+
+Whoever releases the backend also releases the clients, in the same sitting. Do not leave it to the daily run: GitHub can start that hours late, and it still waits for an approval.
+
+1. Push the backend's tag, as its [README](https://github.com/openpickleball/backend/blob/main/README.md#releases-and-deploys) says. Its Deploy run waits for approval.
+2. Publish the backend's GitHub release. Wait until its Release run has attached `openapi.json` and `openapi.sigstore.json`.
+3. Start the client release. It is ready in about five minutes, when its `publish` job waits for approval:
+
+   ```bash
+   gh workflow run release.yml --repo openpickleball/clients --ref main
+   ```
+
+4. Read the backend release's `changelog.md`. If the release removes, renames, or changes the type of something partners read, do not approve the deploy until the client run waits for approval. If the client run fails, fix that first.
+5. Approve the deploy. Once the Deploy run has succeeded, approve the client run.
+
+**Never approve the client run before the deploy is live.** The Python client fails when a required field is missing from an answer. A client built for a release that adds one cannot read the answers of the release before it.
+
+**An urgent security or privacy fix does not wait for its client.** Deploy it, start the client release as soon as the signed document is attached, and approve it when it is ready.
+
+If the deploy fails or is rolled back, reject the client run. Start a new one with the next deploy.
 
 ### When a release goes wrong
 

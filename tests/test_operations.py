@@ -71,7 +71,9 @@ def test_a_new_operation_needs_no_edit_and_is_named(tmp_path: Path) -> None:
 
     write_prepared(file, tmp_path / "prepared.json")
 
-    assert "new: made_up_operation" in described(file)
+    # The release can have new operations of its own, named on the same line.
+    _, new = described(file).split("new: ")
+    assert "made_up_operation" in new.strip().split(", ")
 
 
 def lose_one(tmp_path: Path) -> tuple[Path, str]:

@@ -133,7 +133,7 @@ Whoever releases the backend also releases the clients, in the same sitting. Do 
 If the deploy fails or is rolled back, check which version is live. If it is the new one and it is healthy, approve the client run. If it is the earlier one:
 
 - **The client run is not approved yet.** Reject it, and any daily run that asks for the same version. Start a new one with the next deploy.
-- **The client is published.** Partners need a client that can read the live version's answers. If the published one cannot, yank it on PyPI and deprecate it on npm. If the live version's own client was yanked or deprecated, undo that. When the new version is live again, reverse both by hand: `check` does not release a version twice.
+- **The client is published.** PyPI should offer only clients that can read the live version's answers. First undo the yank of any client that can, if it was yanked only because it could not. Then yank any that cannot. Do both again when the next version goes live. This is done by hand: `check` does not release a version twice. The npm client does not check an answer's fields, so leave it as it is.
 
 ### When a release goes wrong
 

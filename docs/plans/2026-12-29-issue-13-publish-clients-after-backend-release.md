@@ -62,7 +62,7 @@ Not in this change: the matching step in the backend's README. That needs its ow
    If the deploy fails or is rolled back, check which version is live. If it is the new one and it is healthy, approve the client run. If it is the earlier one:
 
    - **The client run is not approved yet.** Reject it, and any daily run that asks for the same version. Start a new one with the next deploy.
-   - **The client is published.** Partners need a client that can read the live version's answers. If the published one cannot, yank it on PyPI and deprecate it on npm. If the live version's own client was yanked or deprecated, undo that. When the new version is live again, reverse both by hand: `check` does not release a version twice.
+   - **The client is published.** PyPI should offer only clients that can read the live version's answers. First undo the yank of any client that can, if it was yanked only because it could not. Then yank any that cannot. Do both again when the next version goes live. This is done by hand: `check` does not release a version twice. The npm client does not check an answer's fields, so leave it as it is.
    ````
 
 ## Risks
@@ -70,6 +70,7 @@ Not in this change: the matching step in the backend's README. That needs its ow
 - A sentence could claim more than is true. Each one rests on a fact in this plan or in the backend's README.
 - The steps depend on a person. That is the option chosen, and the daily run is the backup.
 - Some minutes remain between the deploy and the client on the registries, and a partner who has pinned an old client still has to upgrade. Only the versioning promise's notice period covers that.
+- The rollback advice is a rule, not a list of cases. Three review rounds each found a case that a list missed.
 
 ## Proof
 

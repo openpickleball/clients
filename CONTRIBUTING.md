@@ -130,10 +130,10 @@ Whoever releases the backend also releases the clients, in the same sitting. Do 
 
 **An urgent security or privacy fix does not wait for its client.** Deploy it, start the client release as soon as the signed document is attached, and approve it once the deploy is live.
 
-If the deploy fails or is rolled back, check which version is live. If it is the earlier one:
+If the deploy fails or is rolled back, check which version is live. If it is the new one and it is healthy, approve the client run. If it is the earlier one:
 
 - **The client run is not approved yet.** Reject it, and any daily run that asks for the same version. Start a new one with the next deploy.
-- **The client is published.** If it cannot read the live version's answers, yank it on PyPI and deprecate it on npm. If the same version is deployed again later, undo both by hand: `check` does not release a version twice.
+- **The client is published.** Partners need a client that can read the live version's answers. If the published one cannot, yank it on PyPI and deprecate it on npm. If the live version's own client was yanked or deprecated, undo that. When the new version is live again, reverse both by hand: `check` does not release a version twice.
 
 ### When a release goes wrong
 

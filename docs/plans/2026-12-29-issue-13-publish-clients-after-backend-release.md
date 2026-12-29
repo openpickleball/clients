@@ -14,6 +14,7 @@ Domain skills: humanizer: invoke (public prose). All others (Django, API, fronte
 - For 0.3.0, the daily run started about 23.5 hours after the deploy, was ready about 5 minutes later, and waited about 10 hours for approval. The schedule is 06:17 UTC, but the last nine scheduled runs started between 12:58 and 16:34 UTC.
 - In the backend, pushing the tag starts Deploy, which waits for a reviewer. The GitHub release is published after the tag, and does not need the deploy. Its own Release workflow then attaches the signed document that `release.yml` here needs (backend README, "Releases and deploys").
 - Publishing the client before the deploy does not close the gap. v0.3.0 also added required fields, so each published Python client fails on the other version's answers (see Proof). "Waits for its client" therefore means that the client run is built, tested, and waiting for approval. It is approved once the deploy is live.
+- PyPI has two versions. 0.2.0 is yanked (issue #12), so a rollback to v0.2.0 would need that yank undone.
 
 ## Acceptance criteria
 
@@ -58,10 +59,10 @@ Not in this change: the matching step in the backend's README. That needs its ow
 
    **An urgent security or privacy fix does not wait for its client.** Deploy it, start the client release as soon as the signed document is attached, and approve it once the deploy is live.
 
-   If the deploy fails or is rolled back, check which version is live. If it is the earlier one:
+   If the deploy fails or is rolled back, check which version is live. If it is the new one and it is healthy, approve the client run. If it is the earlier one:
 
    - **The client run is not approved yet.** Reject it, and any daily run that asks for the same version. Start a new one with the next deploy.
-   - **The client is published.** If it cannot read the live version's answers, yank it on PyPI and deprecate it on npm. If the same version is deployed again later, undo both by hand: `check` does not release a version twice.
+   - **The client is published.** Partners need a client that can read the live version's answers. If the published one cannot, yank it on PyPI and deprecate it on npm. If the live version's own client was yanked or deprecated, undo that. When the new version is live again, reverse both by hand: `check` does not release a version twice.
    ````
 
 ## Risks

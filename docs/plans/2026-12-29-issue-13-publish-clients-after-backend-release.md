@@ -51,14 +51,17 @@ Not in this change: the matching step in the backend's README. That needs its ow
       gh workflow run release.yml --repo openpickleball/clients --ref main
       ```
 
-   4. Read the backend release's `changelog.md`. If the release removes, renames, or changes the type of something partners read, do not approve the deploy until the client run waits for approval. If the client run fails, fix that first.
+   4. Read the backend release's `changelog.md`. If the release removes or renames something partners read, changes its type, or makes a required field of an answer optional, do not approve the deploy until the client run waits for approval. If the client run fails, fix that first.
    5. Approve the deploy. Once the Deploy run has succeeded, approve the client run.
 
    **Never approve the client run before the deploy is live.** The Python client fails when a required field is missing from an answer. A client built for a release that adds one cannot read the answers of the release before it.
 
-   **An urgent security or privacy fix does not wait for its client.** Deploy it, start the client release as soon as the signed document is attached, and approve it when it is ready.
+   **An urgent security or privacy fix does not wait for its client.** Deploy it, start the client release as soon as the signed document is attached, and approve it once the deploy is live.
 
-   If the deploy fails or is rolled back, reject the client run. Start a new one with the next deploy.
+   If the deploy fails or is rolled back, check which version is live. If it is the earlier one:
+
+   - **The client run is not approved yet.** Reject it, and any daily run that asks for the same version. Start a new one with the next deploy.
+   - **The client is published.** If it cannot read the live version's answers, yank it on PyPI and deprecate it on npm. If the same version is deployed again later, undo both by hand: `check` does not release a version twice.
    ````
 
 ## Risks

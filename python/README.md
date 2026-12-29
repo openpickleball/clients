@@ -2,7 +2,7 @@
 
 The Python client for the [OPEN partner API](https://partner.openpb.org/). It gives your platform typed calls, and takes care of access tokens, waiting after a 429, and errors.
 
-**Demonstration ratings only.** No OPEN rating is live. Every rating the API serves today is a demonstration rating. Do not show it to players as an OPEN rating.
+**Pilot ratings only.** No official OPEN rating is live. Pilot ratings are unofficial and can change. Confirmed matches sent during the pilot carry over and count toward official ratings. Sandbox matches never do. Every rating the API serves today is a pilot rating. Show the label "Pilot rating" and the rating's reliability beside it, and never present it as an official OPEN rating. [What the pilot means](https://partner.openpb.org/#the-pilot) says more.
 
 **For servers only.** It sends your client secret. Never put the secret in a browser or a mobile app.
 

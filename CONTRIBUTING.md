@@ -13,7 +13,7 @@ This guide adds to the [organization contributing guide](https://github.com/open
 | `python/`, `typescript/` | The two packages: the hand-written layer, its tests, and the package's README. |
 | `python/templates/` | Our changed copies of two openapi-python-client templates. |
 | `sandbox/` | Starts the partner sandbox and tests the built packages on it. |
-| `tests/` | Tests of `tools/`, and of the workflows' shape. |
+| `tests/` | Tests of `tools/`, of the workflows' shape, and of the READMEs' pilot notice. |
 
 Generated code is never committed. `.gitignore` names the places it goes.
 

@@ -14,7 +14,7 @@ Both do the same:
 - one wait after a 429, for as long as OPEN asks
 - one error type, with the status, the stable `code`, and the invalid fields
 
-**Demonstration ratings only.** No OPEN rating is live. Every rating the API serves today is a demonstration rating. Show a rating's reliability beside it.
+**Pilot ratings only.** No official OPEN rating is live. Pilot ratings are unofficial and can change. Confirmed matches sent during the pilot carry over and count toward official ratings. Sandbox matches never do. Every rating the API serves today is a pilot rating. Show the label "Pilot rating" and the rating's reliability beside it, and never present it as an official OPEN rating. [What the pilot means](https://partner.openpb.org/#the-pilot) says more.
 
 **For servers only.** The clients send your client secret. Never put it in a browser or a mobile app.
 

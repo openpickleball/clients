@@ -24,8 +24,9 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Node 24,
 Download the newest backend release's document and check who signed it:
 
 ```bash
-gh release download v0.2.0 --repo openpickleball/backend --pattern openapi.json --pattern openapi.sigstore.json
-gh attestation verify openapi.json --bundle openapi.sigstore.json --repo openpickleball/backend --signer-workflow openpickleball/backend/.github/workflows/release.yml --source-ref refs/tags/v0.2.0
+tag="$(uv run --locked python -m tools.releases newest)"
+gh release download "$tag" --repo openpickleball/backend --pattern openapi.json --pattern openapi.sigstore.json --clobber
+gh attestation verify openapi.json --bundle openapi.sigstore.json --repo openpickleball/backend --signer-workflow openpickleball/backend/.github/workflows/release.yml --source-ref "refs/tags/$tag"
 ```
 
 Then install the tools, and generate the code into the checkout, where git ignores it. Do the last step again after a change to `tools/prepare.py`, `tools/build.py`, or a template:
@@ -61,11 +62,12 @@ npm test
 Then build both packages, and test what you built on a fresh sandbox of the same release:
 
 ```bash
-uv run python -m tools.build openapi.json --version 0.2.0
-uv run python -m sandbox.run test --commit <the release's full commit SHA>
+commit="$(gh api "repos/openpickleball/backend/commits/refs/tags/$tag" --jq .sha)"
+uv run python -m tools.build openapi.json --version "${tag#v}"
+uv run python -m sandbox.run test --commit "$commit"
 ```
 
-`gh api repos/openpickleball/backend/commits/refs/tags/v0.2.0 --jq .sha` prints the commit. The build writes to `dist/`, which must be empty. The sandbox listens on port 18000, or on `OPEN_SANDBOX_PORT`, and the test removes it at the end. It takes about three minutes, since it waits out a real limit. `python -m sandbox.run start --commit <SHA>` starts one to try things on, and `python -m sandbox.run stop` removes it.
+`tag` comes from the first block under "Set up". In a new shell, run that block again, so that the document and `tag` are of the same release. The build writes to `dist/`, which must be empty. The sandbox listens on port 18000, or on `OPEN_SANDBOX_PORT`, and the test removes it at the end. It takes about three minutes, since it waits out a real limit. `python -m sandbox.run start --commit "$commit"` starts one to try things on, and `python -m sandbox.run stop` removes it.
 
 ## Rules
 
